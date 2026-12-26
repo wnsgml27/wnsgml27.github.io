@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Pocket Pump</title>
-  <meta name="claude:search" content="A five-panel rhythm game for phones, played with two thumbs on a dance pad drawn at the bottom of the screen. Pick a level, then hit red, blue and yellow arrows as they rise to the top in time with an original electronic song. Taps and holds are scored Perfect, Great or Miss, like an arcade dance machine.">
+  <meta name="claude:search" content="A five-panel rhythm game for phones, played with two thumbs on a dance pad drawn at the bottom of the screen. Pick a song and a level, then hit red, blue and yellow arrows as they rise to the top in time with original electronic songs. Taps and holds are scored Perfect, Great or Miss, like an arcade dance machine.">
   <meta name="theme-color" content="#0b0c0d">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -23,10 +23,15 @@
     <!-- Song select -->
     <section id="screen-select">
       <h1 class="hide">Pocket Pump</h1>
-      <div class="jacket"><canvas id="jacket" role="img" aria-label="Full Mode"></canvas></div>
-      <p class="about"><span>BPM 132</span><span id="best"></span></p>
+      <div class="jackets">
+        <button type="button" class="side" id="prev-song"><canvas></canvas></button>
+        <button type="button" id="this-song"><canvas></canvas></button>
+        <button type="button" class="side" id="next-song"><canvas></canvas></button>
+      </div>
+      <p class="about"><span id="song-title"></span><span id="bpm"></span><span id="best"></span></p>
       <div class="balls" id="balls" role="group" aria-label="Level"></div>
       <div class="acts">
+        <button type="button" id="to-songs" hidden><i data-key="1"></i>Songs</button>
         <button type="button" id="open-options"><i data-key="3"></i>Options</button>
         <button type="button" id="start" disabled><i data-key="2"></i><span id="start-text">Loading</span></button>
       </div>
@@ -108,7 +113,9 @@
 
 </main>
 
-<script src="song.js"></script>
+<script src="synth.js"></script>
+<script src="songs/full-mode.js"></script>
+<script src="songs/midnight-ramyun.js"></script>
 <script src="chart.js"></script>
 <script src="screen.js"></script>
 <script src="game.js"></script>

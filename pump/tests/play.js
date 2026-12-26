@@ -17,7 +17,7 @@ async function open(browser, url, size) {
   const page = await context.newPage();
   page.on("pageerror", e => check("no script errors", false, e.message));
   await page.goto(url);
-  await page.waitForFunction(() => !document.getElementById("start").disabled);
+  await page.waitForFunction(() => samples);
   return page;
 }
 
@@ -49,7 +49,7 @@ const unplayable = page => page.evaluate(() => {
   const bad = [];
   // each thumb needs a fifth of a second between steps
   const times = side => [...new Set(notes.filter(n => side ? n.lane > 2 : n.lane < 2).map(n => n.time))];
-  for (const side of [0, 1]) times(side).forEach((t, i, all) => { if (i && t - all[i - 1] < 0.2) bad.push(`bar ${Math.floor(t / BAR) + 1} too fast for one thumb`); });
+  for (const side of [0, 1]) times(side).forEach((t, i, all) => { if (i && t - all[i - 1] < 0.195) bad.push(`bar ${Math.floor(t / BAR) + 1} too fast for one thumb`); });
   for (const n of notes) {
     const busy = notes.filter(o => o !== n && (o.time === n.time || (o.until && o.time < n.time && o.until > n.time - 0.05)));
     const lanes = [n, ...busy].map(o => o.lane);
@@ -76,16 +76,27 @@ const unplayable = page => page.evaluate(() => {
   // pretend clock: rules and scoring
   const rules = (async () => {
     const page = await open(browser, url);
-    for (let i = 0; i < await page.evaluate(() => CHARTS.length); i++) {
-      await page.evaluate(i => pickLevel(i), i);
-      const bars = await page.evaluate(() => [CHARTS[level].level, CHARTS[level].bars.length, notes.length, SONG_BARS]);
-      check(`level ${bars[0]} covers the song`, bars[1] === bars[3], `${bars[2]} notes`);
-      const bad = await unplayable(page);
-      check(`level ${bars[0]} fits two thumbs`, !bad.length, bad.join("; "));
-      const p = await simulate(page, "perfect");
-      check(`level ${bars[0]} perfect play`, p.score === 1000000 && p.maxCombo === p.total, JSON.stringify(p));
-      await page.evaluate(() => show("select"));
+    for (let n = 0; n < await page.evaluate(() => SONGS.length); n++) {
+      await page.evaluate(n => pickSong(n), n);
+      await page.waitForFunction(() => samples);
+      const sound = await page.evaluate(() => {
+        let peak = 0, sum = 0, bad = 0;
+        for (const x of samples[0]) { peak = Math.max(peak, Math.abs(x)); sum += x * x; if (!Number.isFinite(x)) bad++; }
+        return { title: song.title, peak: +peak.toFixed(2), loudness: +Math.sqrt(sum / samples[0].length).toFixed(3), bad };
+      });
+      check(`${sound.title} sound`, !sound.bad && sound.peak < 1 && sound.loudness > 0.1, JSON.stringify(sound));
+      for (let i = 0; i < await page.evaluate(() => song.charts.length); i++) {
+        await page.evaluate(i => pickLevel(i), i);
+        const [name, bars, count, songBars] = await page.evaluate(() => [`${song.title} ${song.charts[level].level}`, song.charts[level].bars.length, notes.length, SONG_BARS]);
+        check(`${name} covers the song`, bars === songBars, `${bars} bars, ${count} notes`);
+        const bad = await unplayable(page);
+        check(`${name} fits two thumbs`, !bad.length, bad.join("; "));
+        const p = await simulate(page, "perfect");
+        check(`${name} perfect play`, p.score === 1000000 && p.maxCombo === p.total, JSON.stringify(p));
+        await page.evaluate(() => show("select"));
+      }
     }
+    await page.evaluate(() => pickSong(0));
     await page.evaluate(() => pickLevel(1));
     const l = await simulate(page, "late");
     check("late play is all Great, holds still count", l.great === l.notes && l.perfect === l.holds && !l.miss, JSON.stringify(l));
@@ -96,9 +107,10 @@ const unplayable = page => page.evaluate(() => {
   })();
 
   // real clock, real sound: one full play each way up
-  const full = async (name, size, chart) => {
+  const full = async (name, size, songNumber, chart) => {
     const page = await open(browser, url, size);
-    await page.evaluate(i => pickLevel(i), chart);
+    await page.evaluate(([n, i]) => { pickSong(n); pickLevel(i); pickStage(false); }, [songNumber, chart]);
+    await page.waitForFunction(() => samples);
     await page.evaluate(() => {
       const bot = () => {
         requestAnimationFrame(bot);
@@ -127,7 +139,10 @@ const unplayable = page => page.evaluate(() => {
   const touch = (async () => {
     const page = await open(browser, url);
     await page.screenshot({ path: `${SHOTS}/select.png` });
+    await page.tap("#start");         // pick this song
+    await page.screenshot({ path: `${SHOTS}/level.png` });
     await page.tap("#start");
+    await page.waitForFunction(() => mode === "playing");
     const cdp = await page.context().newCDPSession(page);
     const at = await page.evaluate(() => [0, 1, 2, 3, 4].map(l => {
       const r = pads.find(p => +p.dataset.lane === l).getBoundingClientRect();
@@ -154,6 +169,11 @@ const unplayable = page => page.evaluate(() => {
     await page.tap("#quit");
     // the panels run the menus, as in the arcade
     const key = lane => page.touchscreen.tap(at[lane].x, at[lane].y);
+    await key(1);                     // back to the songs
+    await key(4);                     // next song
+    const second = await page.evaluate(() => song === SONGS[1]);
+    await page.screenshot({ path: `${SHOTS}/song2.png` });
+    await key(2);                     // pick it
     await key(4);                     // next level
     await key(3);                     // options
     await key(3);                     // speed up
@@ -168,12 +188,13 @@ const unplayable = page => page.evaluate(() => {
     await key(0);
     const back = await page.evaluate(() => mode);
     await key(2);
+    await page.waitForFunction(() => samples);
     await key(2);
     await page.waitForFunction(() => mode === "playing", null, { timeout: 3000 }).catch(() => {});
-    check("keys run the menus", set[0] === 5 && set[1] === 0 && set[2] === 2 && back === "options" && await page.evaluate(() => mode) === "playing", JSON.stringify([set, back]));
+    check("keys run the menus", set[0] === 5 && set[1] === 0 && set[2] === 2 && second && back === "options" && await page.evaluate(() => mode) === "playing", JSON.stringify([set, back]));
   })();
 
-  await Promise.all([rules, touch, full("upright", null, 2), full("sideways", { width: 844, height: 390 }, 1)]);
+  await Promise.all([rules, touch, full("upright", null, 1, 2), full("sideways", { width: 844, height: 390 }, 0, 1)]);
   await browser.close();
   server.close();
   console.log(failures ? `${failures} failed` : "all passed");

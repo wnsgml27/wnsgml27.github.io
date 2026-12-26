@@ -68,12 +68,8 @@ const stamp = (img, x, y, s = size) => pen.drawImage(img, x - s / 2, y - s / 2, 
 
 // ---------------------------------------------------------------
 // The background: a tunnel of turning squares that moves with the beat.
-// Each part of the song has its own two colors.
+// Each part of a song has its own two colors, set in the song's file.
 // ---------------------------------------------------------------
-const TUNNEL = {
-  menu: ["#123a4d", "#0c2836"], intro: ["#1d2a30", "#141d22"], verse: ["#123a4d", "#0c2836"],
-  chorus: ["#0f5a52", "#0a3b38"], break: ["#2c2f33", "#1c1e21"], end: ["#0f5a52", "#0a3b38"],
-};
 function drawTunnel(p, w, h, beats, colors, rings = 12) {
   const move = beats / 2, step = Math.floor(move), part = move - step;
   p.fillStyle = colors[1];
@@ -88,20 +84,26 @@ function drawTunnel(p, w, h, beats, colors, rings = 12) {
     p.restore();
   }
 }
-function drawMenu(beats) { drawTunnel(pen, width, height, beats, TUNNEL.menu); }
+function drawMenu(beats) { drawTunnel(pen, width, height, beats, song.colors.verse); }
 
-// The song's picture on the select screen
-function drawJacket() {
-  const c = document.getElementById("jacket"), p = c.getContext("2d");
+// The song pictures on the select screen. Each song draws its own.
+function drawPicture(c, song) {
   c.width = 640; c.height = 480;
-  drawTunnel(p, 640, 480, 0.6, ["#ffc60a", "#ec1f33"], 7);
-  p.textAlign = "center"; p.lineJoin = "round";
-  p.transform(1, -0.12, 0, 1, 320, 240);
-  for (const [text, y, px] of [["FULL", -12, 190], ["MODE", 150, 190]]) {
+  song.picture(c.getContext("2d"));
+}
+// Slanted lettering for the pictures. lines: [[text, size], ...], middle: how far down it sits
+function drawTitle(p, lines, middle = 240) {
+  p.save();
+  p.textAlign = "center"; p.textBaseline = "alphabetic"; p.lineJoin = "round";
+  p.transform(1, -0.12, 0, 1, 320, middle);
+  let y = -lines.reduce((sum, [, px]) => sum + px * 0.85, 0) / 2;
+  for (const [text, px] of lines) {
+    y += px * 0.85;
     p.font = `italic 800 ${px}px Kanit, "Arial Black", sans-serif`;
-    p.strokeStyle = "#000"; p.lineWidth = 34; p.strokeText(text, -8, y);
-    p.fillStyle = "#fff"; p.fillText(text, -8, y);
+    p.strokeStyle = "#000"; p.lineWidth = px * 0.18; p.strokeText(text, -8, y - px * 0.08);
+    p.fillStyle = "#fff"; p.fillText(text, -8, y - px * 0.08);
   }
+  p.restore();
 }
 
 // ---------------------------------------------------------------
@@ -144,7 +146,7 @@ function drawBody(note, y, tail, isHeld, isBroken) {
 function drawPlay(view) {
   const { now, notes } = view, ms = performance.now();
   const beats = now / BEAT, beat = ((beats % 1) + 1) % 1;
-  drawTunnel(pen, width, height, view.calm ? 0.6 : beats, TUNNEL[view.part]);
+  drawTunnel(pen, width, height, view.calm ? 0.6 : beats, song.colors[view.part]);
 
   const top = 44 + size * 0.5;                               // where notes should be pressed
   const travel = Math.max(200, height - top) * view.speed / 3.6; // pixels per second

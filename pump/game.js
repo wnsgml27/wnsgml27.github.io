@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------
 // Pocket Pump: rules, sound, menus and keys.
-// song.js makes the music, chart.js holds the steps, screen.js draws.
+// synth.js makes the sound, songs/ has the songs and their steps, screen.js draws.
 // ---------------------------------------------------------------
 const $ = id => document.getElementById(id);
 
@@ -15,17 +15,17 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)");
 let level = 1, notes, total;
 function loadChart(i) {
   level = i;
-  notes = readChart(CHARTS[level].bars);
+  notes = readChart(song.charts[level].bars);
   total = notes.length + notes.filter(n => n.until).length; // a hold counts twice: press and hold
 }
 
 // ---------------------------------------------------------------
 // 1. Settings, remembered on this phone.
 // ---------------------------------------------------------------
-const saved = { speed: 4, offset: null, level: 1, scores: {} };  // offset in ms, null = automatic
+const saved = { speed: 4, offset: null, song: "full-mode", level: 1, scores: {} };  // offset in ms, null = automatic
 try { Object.assign(saved, JSON.parse(localStorage.getItem("pocket-pump"))); } catch {}
 if (saved.best) { saved.scores["full-mode-7"] = saved.best; delete saved.best; } // from the first version
-const scoreKey = () => "full-mode-" + CHARTS[level].level;
+const scoreKey = () => song.id + "-" + song.charts[level].level;
 function save() {
   try { localStorage.setItem("pocket-pump", JSON.stringify(saved)); } catch {}
   showSettings();
@@ -34,12 +34,14 @@ function showSettings() {
   $("speed").textContent = saved.speed;
   $("offset").textContent = saved.offset === null ? "Auto" : saved.offset + " ms";
   const best = saved.scores[scoreKey()];
+  $("song-title").textContent = song.title;
+  $("bpm").textContent = "BPM " + song.bpm;
   $("best").textContent = best ? `Best ${best.toLocaleString("en-US")} ${gradeOf(best)}` : "";
 }
 
 // Level balls
 function pickLevel(i) {
-  loadChart(Math.min(CHARTS.length - 1, Math.max(0, i)));
+  loadChart(Math.min(song.charts.length - 1, Math.max(0, i)));
   saved.level = level;
   save();
   [...$("balls").children].forEach((ball, n) => {
@@ -47,14 +49,69 @@ function pickLevel(i) {
     ball.setAttribute("aria-pressed", n === level);
   });
 }
-CHARTS.forEach((chart, i) => {
-  const ball = document.createElement("button");
-  ball.type = "button";
-  ball.textContent = chart.level;
-  ball.setAttribute("aria-label", "Level " + chart.level);
-  ball.addEventListener("click", () => pickLevel(i));
-  $("balls").append(ball);
-});
+
+// Songs. As in the arcade, you pick a song first and then its level.
+let pickingSong = true;
+function pickStage(isSong) {
+  pickingSong = isSong;
+  $("screen-select").classList.toggle("picking-song", isSong);
+  $("to-songs").hidden = isSong;
+  showStart();
+}
+const songAt = i => SONGS[(i + SONGS.length) % SONGS.length];
+function pickSong(i) {
+  const next = songAt(i), at = SONGS.indexOf(next);
+  useSong(next);
+  saved.song = song.id;
+  $("balls").innerHTML = "";
+  song.charts.forEach((chart, i) => {
+    const ball = document.createElement("button");
+    ball.type = "button";
+    ball.textContent = chart.level;
+    ball.setAttribute("aria-label", "Level " + chart.level);
+    ball.addEventListener("click", () => { pickLevel(i); pickStage(false); });
+    $("balls").append(ball);
+  });
+  pickLevel(saved.level);
+  for (const [id, by] of [["prev-song", -1], ["this-song", 0], ["next-song", 1]]) {
+    drawPicture($(id).firstElementChild, songAt(at + by));
+    $(id).setAttribute("aria-label", songAt(at + by).title);
+  }
+  loadSong();
+}
+const moveSong = by => pickSong(SONGS.indexOf(song) + by);
+$("prev-song").addEventListener("click", () => { moveSong(-1); pickStage(true); });
+$("next-song").addEventListener("click", () => { moveSong(1); pickStage(true); });
+$("this-song").addEventListener("click", () => pickStage(false));
+$("to-songs").addEventListener("click", () => pickStage(true));
+
+// Makes the picked song's sound. The last few songs are kept, so going back is instant.
+const made = new Map();
+let samples = null, buffer = null, progress = 0;
+async function loadSong() {
+  const wanted = song;
+  samples = made.get(song.id) ?? null;
+  buffer = null;
+  progress = 0;
+  showStart();
+  if (samples) return;
+  await new Promise(done => setTimeout(done, 250));       // skip songs that are only flicked past
+  if (song !== wanted) return;
+  const result = await buildSong(wanted, part => { if (song === wanted) { progress = part; showStart(); } }, () => song === wanted);
+  if (!result || song !== wanted) return;
+  made.set(wanted.id, result);
+  if (made.size > 3) made.delete(made.keys().next().value);
+  samples = result;
+  showStart();
+}
+function showStart() {
+  $("start-text").textContent = pickingSong ? "Select" : samples ? "Start" : `Loading ${Math.round(progress * 100)}%`;
+  $("start").disabled = !pickingSong && !samples;
+}
+function confirm() {
+  if (pickingSong) pickStage(false);
+  else startGame();
+}
 
 // The option rows. by is +1 or -1.
 const ROWS = {
@@ -84,8 +141,7 @@ rows.forEach((r, i) => {
 // 2. Sound and the clock. The song is the clock: notes are placed by
 //    how much of it has been heard, so they can't drift apart.
 // ---------------------------------------------------------------
-let samples = null;      // [left, right] from song.js
-let audio, buffer, source;
+let audio, source;
 let songStart = 0;       // audio time at which the song's first beat plays
 let clockGap = null;     // audio clock minus page clock, smoothed
 
@@ -316,7 +372,11 @@ function timingTap(pageMs) {
 // 6. The pad. In the menus each panel does what the screen says next to its arrow.
 // ---------------------------------------------------------------
 const MENU_KEYS = {        // lanes: 0 ↙  1 ↖  2 center  3 ↗  4 ↘
-  select: { 0: () => pickLevel(level - 1), 4: () => pickLevel(level + 1), 3: () => show("options"), 2: startGame },
+  select: {
+    0: () => pickingSong ? moveSong(-1) : pickLevel(level - 1),
+    4: () => pickingSong ? moveSong(1) : pickLevel(level + 1),
+    1: () => pickStage(true), 3: () => show("options"), 2: () => confirm(),
+  },
   options: { 1: () => pickRow(row - 1), 0: () => pickRow(row + 1), 3: () => changeRow(1), 4: () => changeRow(-1), 2: () => show("select") },
   timing: { 0: closeTiming },
   paused: { 2: resumeGame, 1: startGame, 0: () => show("select") },
@@ -332,7 +392,7 @@ for (const pad of pads) pad.innerHTML = panelSvg(+pad.dataset.lane);
 for (const mark of document.querySelectorAll("i[data-key]")) mark.innerHTML = markSvg(+mark.dataset.key);
 
 for (const [id, action] of Object.entries({
-  start: startGame, again: startGame, restart: startGame, resume: resumeGame, pause: pauseGame,
+  start: () => confirm(), again: startGame, restart: startGame, resume: resumeGame, pause: pauseGame,
   "close-timing": closeTiming, "fix-drift": fixDrift, "open-options": () => show("options"), "close-options": () => show("select"),
   quit: () => show("select"), "to-select": () => show("select"),
 })) $(id).addEventListener("click", action);
@@ -404,8 +464,8 @@ function frame(ms) {
   const now = songTime();
   advance(now);
   drawPlay({
-    now, speed: saved.speed, notes, lit, life, word, wordAt, combo, score: score(), title: "Full Mode", level: CHARTS[level].level,
-    progress: now / SONG_LENGTH, part: partOf(Math.max(0, Math.floor(now / BAR))), calm: calm.matches,
+    now, speed: saved.speed, notes, lit, life, word, wordAt, combo, score: score(), title: song.title, level: song.charts[level].level,
+    progress: now / SONG_LENGTH, part: song.partOf(Math.max(0, Math.floor(now / BAR))), calm: calm.matches,
     isGone: n => n.result && n.result !== "miss", isOn: n => n.until && n.result && !n.held,
     isBroken: n => n.held === "miss", isPressed: lane => fingers[lane].size > 0,
   });
@@ -415,14 +475,13 @@ function frame(ms) {
 // ---------------------------------------------------------------
 // Start
 // ---------------------------------------------------------------
-pickLevel(saved.level);
+const lastSong = () => Math.max(0, SONGS.findIndex(s => s.id === saved.song));
+pickSong(lastSong());
+pickStage(true);
 pickRow(0);
 resize();
-drawJacket();
-document.fonts?.load('italic 800 40px Kanit').then(drawJacket);   // again once the lettering has loaded
-requestAnimationFrame(frame);
-buildSong(part => { $("start-text").textContent = `Loading ${Math.round(part * 100)}%`; }).then(result => {
-  samples = result;
-  $("start-text").textContent = "Start";
-  $("start").disabled = false;
+document.fonts?.load("italic 800 40px Kanit").then(() => {   // draw the pictures again once the lettering has loaded
+  const at = SONGS.indexOf(song);
+  for (const [id, by] of [["prev-song", -1], ["this-song", 0], ["next-song", 1]]) drawPicture($(id).firstElementChild, songAt(at + by));
 });
+requestAnimationFrame(frame);

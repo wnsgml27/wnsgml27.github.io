@@ -23,7 +23,7 @@ real cabinet. Draw all art ourselves: no Pump It Up logos, art or songs.
 - [x] Hold notes
 - [x] New look: a dance machine
 - [x] Easy and Hard charts next to the current one, with a best score for each
-- [ ] A second original song and a song picker
+- [x] A second original song and a song picker
 - [ ] Practice mode: loop a section at a slower speed
 - [ ] Chart editor on the phone, with import and export as text
 - [ ] Better feedback on hits, combos and results
