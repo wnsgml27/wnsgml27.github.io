@@ -10,9 +10,12 @@ const SONGS = [];            // each file in songs/ adds itself here
 let song, BEAT, BAR, SONG_BARS, SONG_LENGTH;
 function useSong(next) {
   song = next;
-  BEAT = 60 / song.bpm;
+  setTempo(song.bpm, song.bars);
+}
+function setTempo(bpm, bars) {   // practice uses its own tempo and length
+  BEAT = 60 / bpm;
   BAR = BEAT * 4;
-  SONG_BARS = song.bars;
+  SONG_BARS = bars;
   SONG_LENGTH = BAR * SONG_BARS;
 }
 
@@ -29,9 +32,15 @@ function soften(phase, step) {
 // Makes [left, right] for a song. Pauses between bars so the page stays
 // responsive, and reports progress from 0 to 1. Stops early, with nothing,
 // if isWanted() says the player has moved on to another song.
-async function buildSong(song, onProgress, isWanted) {
-  const BEAT = 60 / song.bpm, BAR = BEAT * 4;
-  const left = new Float32Array(Math.ceil(BAR * song.bars * RATE));
+//
+// For practice, part makes only some of it: { from, to, tempo }, with four
+// clicks in front. The notes are played slower, so they keep their pitch.
+async function buildSong(song, onProgress, isWanted, part) {
+  const { from, to, tempo } = part ?? { from: 0, to: song.bars, tempo: 1 };
+  const BEAT = 60 / (song.bpm * tempo), BAR = BEAT * 4;
+  const first = part ? BAR : 0;      // when the first bar begins
+  const length = first + BAR * (to - from);
+  const left = new Float32Array(Math.ceil(length * RATE));
   const right = new Float32Array(left.length);
 
   // same "random" noise every time
@@ -87,14 +96,17 @@ async function buildSong(song, onProgress, isWanted) {
     }
   }
 
-  for (let bar = 0; bar < song.bars; bar++) {
-    song.play({ tone, kick, hiss, BEAT, BAR, length: BAR * song.bars }, bar, bar * BAR);
-    onProgress((bar + 1) / song.bars);
+  if (part) for (let beat = 0; beat < 4; beat++) tone(beat * BEAT, 0.05, beat ? 81 : 88, { wave: "square", volume: 0.3, bright: 0.6 });
+  for (let bar = from; bar < to; bar++) {
+    song.play({ tone, kick, hiss, BEAT, BAR, length }, bar, first + (bar - from) * BAR);
+    onProgress((bar - from + 1) / (to - from));
     await new Promise(done => setTimeout(done));
     if (!isWanted()) return null;
   }
 
   // even out the loud moments
   for (const side of [left, right]) for (let i = 0; i < side.length; i++) side[i] = Math.tanh(side[i] * 1.1) * 0.85;
+  // a loop must end quietly, or it clicks when it starts over
+  if (part) for (const side of [left, right]) for (let i = 1; i <= 0.02 * RATE; i++) side[side.length - i] *= i / (0.02 * RATE);
   return [left, right];
 }

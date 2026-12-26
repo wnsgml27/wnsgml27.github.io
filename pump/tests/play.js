@@ -23,6 +23,7 @@ async function open(browser, url, size) {
 
 // Plays through the chart with a pretend clock, so a one minute song takes a moment.
 // how: "perfect", "late" (80 ms), "tap" (lets go of holds at once) or "none"
+// or "gap" (misses everything in bars 17 to 20)
 const simulate = (page, how) => page.evaluate(async how => {
   const realAudioTime = window.audioTime;
   await startGame();
@@ -31,7 +32,7 @@ const simulate = (page, how) => page.evaluate(async how => {
   songStart = 0;
   window.audioTime = () => clock + delay();
   const lag = how === "late" ? 0.08 : 0.004;
-  const presses = how === "none" ? [] : notes.map((n, i) => ({ n, id: "bot" + i, at: n.time + lag, off: how !== "tap" && n.until ? n.until : n.time + lag + 0.05 }));
+  const presses = how === "none" ? [] : notes.filter(n => how !== "gap" || n.time < BAR * 16 - 0.01 || n.time > BAR * 20 - 0.01).map((n, i) => ({ n, id: "bot" + i, at: n.time + lag, off: how !== "tap" && n.until ? n.until : n.time + lag + 0.05 }));
   for (clock = -1; mode === "playing" && clock < 600; clock += 0.004) {
     for (const p of presses) {
       if (!p.down && clock >= p.at) { p.down = true; fingers[p.n.lane].add(p.id); step(p.n.lane, 0); }
@@ -104,6 +105,43 @@ const unplayable = page => page.evaluate(() => {
     check("letting go breaks every long hold", t.miss > 0 && t.miss <= t.holds && t.perfect + t.miss === t.total, JSON.stringify(t));
     const n = await simulate(page, "none");
     check("no play is all Miss", n.miss === n.total && n.score === 0, JSON.stringify(n));
+    await simulate(page, "gap");
+    const worst = await page.evaluate(() => { openPractice(); return $("part").textContent; });
+    check("practice opens at the part you missed", worst === "17\u201320", worst);
+  })();
+
+  // real clock: loop one part, then pause it, change it and leave
+  const loops = (async () => {
+    const page = await open(browser, url);
+    await page.evaluate(() => { pickSong(1); pickLevel(2); pickStage(false); openPractice(); pickPart(4); tempo = 80; showPractice(); });
+    await page.screenshot({ path: `${SHOTS}/practice.png` });
+    await page.evaluate(() => {
+      window.hits = [];
+      const bot = () => {
+        requestAnimationFrame(bot);
+        if (mode !== "playing") return;
+        const now = songTime();
+        for (const n of notes) {
+          const id = "bot" + n.lane + n.time;
+          if (!n.botDown && now >= n.time) { n.botDown = true; fingers[n.lane].add(id); step(n.lane, performance.now()); hits.push(n); }
+          if (n.botDown && !n.botUp && now >= (n.until ?? n.time + 0.06)) { n.botUp = true; release(id); }
+        }
+      };
+      bot();
+    });
+    await page.tap("#start-practice");
+    await page.waitForFunction(() => mode === "playing" && songTime() > 4);
+    await page.screenshot({ path: `${SHOTS}/practice-play.png` });
+    await page.waitForFunction(() => practice.loop === 2 && songTime() > SONG_LENGTH * 2 + BAR * 1.5, null, { timeout: 60000 });
+    const p = await page.evaluate(() => ({ miss: tally.miss, perfect: tally.perfect, loops: practice.loop, inPart: hits.filter(n => n.loop === 0).length, second: hits.filter(n => n.loop === 1).length,
+      chart: song.charts[level].bars.slice(16, 20).join("").match(/[A-Z]/g).length }));
+    check("practice loops the same part", !p.miss && p.inPart === p.chart && p.second === p.chart, JSON.stringify(p));
+    await page.tap("#pause");
+    await page.tap("#paused-practice");
+    const kept = await page.evaluate(() => [mode, $("part").textContent, SONG_BARS, practice === null]);
+    await page.tap("#leave-practice");
+    const left = await page.evaluate(() => [mode, SONG_BARS, Math.round(SONG_LENGTH * 10) / 10, notes.length, Object.keys(saved.scores).length]);
+    check("leaving practice brings the whole song back", kept.join() === "practice,17\u201320,37,true" && left.join() === "select,37,59.2,251,0", JSON.stringify([kept, left]));
   })();
 
   // real clock, real sound: one full play each way up
@@ -194,7 +232,7 @@ const unplayable = page => page.evaluate(() => {
     check("keys run the menus", set[0] === 5 && set[1] === 0 && set[2] === 2 && second && back === "options" && await page.evaluate(() => mode) === "playing", JSON.stringify([set, back]));
   })();
 
-  await Promise.all([rules, touch, full("upright", null, 1, 2), full("sideways", { width: 844, height: 390 }, 0, 1)]);
+  await Promise.all([rules, loops, touch, full("upright", null, 1, 2), full("sideways", { width: 844, height: 390 }, 0, 1)]);
   await browser.close();
   server.close();
   console.log(failures ? `${failures} failed` : "all passed");

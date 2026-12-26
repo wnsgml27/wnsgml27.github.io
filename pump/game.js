@@ -13,9 +13,10 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
 // The chart being played. Notes are { time, lane, until? } and, once played, { result, held }.
 let level = 1, notes, total;
+let practice = null;     // the part being looped, see section 5
 function loadChart(i) {
   level = i;
-  notes = readChart(song.charts[level].bars);
+  notes = practice ? [...practiceNotes(0), ...practiceNotes(1)] : readChart(song.charts[level].bars);
   total = notes.length + notes.filter(n => n.until).length; // a hold counts twice: press and hold
 }
 
@@ -62,6 +63,7 @@ const songAt = i => SONGS[(i + SONGS.length) % SONGS.length];
 function pickSong(i) {
   const next = songAt(i), at = SONGS.indexOf(next);
   useSong(next);
+  partPicked = 0;
   saved.song = song.id;
   $("balls").innerHTML = "";
   song.charts.forEach((chart, i) => {
@@ -121,20 +123,22 @@ const ROWS = {
     saved.offset = Math.min(500, Math.max(-100, Math.round(from / 5) * 5 + by * 5));
   },
   timing() { openTiming(); },
+  practice() { openPractice(); },
+  part(by) { pickPart(partPicked + by); },
+  tempo(by) { tempo = Math.min(100, Math.max(40, tempo + by * 10)); showPractice(); },
 };
-const rows = [...document.querySelectorAll(".row")];
-let row = 0;
+// The rows on the open screen. One of them is always picked.
+const rowsHere = () => [...$("screen-" + mode).querySelectorAll(".row")];
+const pickedRow = () => rowsHere().findIndex(r => r.classList.contains("on"));
 function pickRow(i) {
-  row = (i + rows.length) % rows.length;
-  rows.forEach((r, n) => r.classList.toggle("on", n === row));
+  const rows = rowsHere();
+  rows.forEach((r, n) => r.classList.toggle("on", n === (i + rows.length) % rows.length));
 }
-function changeRow(by) { ROWS[rows[row].dataset.row](by); save(); }
-rows.forEach((r, i) => {
-  r.addEventListener("click", e => {
-    pickRow(i);
-    const button = e.target.closest("button");
-    if (button) changeRow(+button.dataset.by);
-  });
+function changeRow(by) { ROWS[rowsHere()[pickedRow()].dataset.row](by); save(); }
+for (const r of document.querySelectorAll(".row")) r.addEventListener("click", e => {
+  pickRow(rowsHere().indexOf(r));
+  const button = e.target.closest("button");
+  if (button) changeRow(+button.dataset.by);
 });
 
 // ---------------------------------------------------------------
@@ -164,18 +168,22 @@ function delay() { // seconds between the phone playing a sound and you hearing 
 }
 const songTime = pageMs => audioTime(pageMs) - songStart - delay();
 
+function toBuffer(sides) {
+  const made = audio.createBuffer(2, sides[0].length, RATE);
+  sides.forEach((side, i) => made.getChannelData(i).set(side));
+  return made;
+}
 function playSongFrom(position) {
-  if (!buffer) {
-    buffer = audio.createBuffer(2, samples[0].length, RATE);
-    samples.forEach((side, i) => buffer.getChannelData(i).set(side));
-  }
+  if (!practice) buffer ??= toBuffer(samples);
   clockGap = null;
   source = audio.createBufferSource();
-  source.buffer = buffer;
+  source.buffer = practice ? practice.buffer : buffer;
+  source.loop = !!practice;
+  source.loopEnd = SONG_LENGTH;
   source.connect(audio.destination);
   const now = audio.currentTime + 0.05;
   songStart = now - position;
-  source.start(Math.max(now, songStart), Math.max(0, position));
+  source.start(Math.max(now, songStart), Math.max(0, position) % SONG_LENGTH);
 }
 function stopSong() {
   try { source.stop(); } catch {}
@@ -185,12 +193,13 @@ function stopSong() {
 // ---------------------------------------------------------------
 // 3. Screens
 // ---------------------------------------------------------------
-let mode = "select";     // select, options, timing, playing, paused or results
+let mode = "select";     // select, options, timing, practice, playing, paused or results
 let shownAt = 0;
 function show(name) {
+  if (practice && (name === "select" || name === "practice")) endPractice();
   mode = name;
   shownAt = performance.now();
-  for (const s of ["select", "options", "timing", "paused", "results"]) $("screen-" + s).hidden = s !== name;
+  for (const s of ["select", "options", "timing", "practice", "paused", "results"]) $("screen-" + s).hidden = s !== name;
   $("pause").hidden = name !== "playing";
 }
 
@@ -204,17 +213,18 @@ const LIFE = { perfect: 0.02, great: 0.01, miss: -0.06 };  // the gauge is only 
 const WORDS = { perfect: "PERFECT", great: "GREAT", miss: "MISS" };
 
 async function startGame() {
-  if (!samples) return;
+  if (!samples && !practice) return;
   await wakeAudio();
   stopSong();
-  for (const n of notes) { delete n.result; delete n.held; delete n.lastHeld; }
+  if (practice) practice.loop = 0;
+  loadChart(level);                  // a clean copy of the notes
   tally = { perfect: 0, great: 0, miss: 0 };
   combo = maxCombo = 0;
   errors = [];
   life = 0.5;
   word = "READY";
   wordAt = performance.now() + 600;  // shown a little longer than a judgment
-  playSongFrom(-LEAD_IN);
+  playSongFrom(practice ? -0.3 : -LEAD_IN);   // practice has its own count-in
   show("playing");
 }
 
@@ -259,6 +269,7 @@ function advance(now) {
     if (!n.result && n.time < now - GREAT) judge(n, "miss");
     if (n.until && n.result && !n.held) checkHold(n, now);
   }
+  if (practice && now > (practice.loop + 1) * SONG_LENGTH + 0.2) nextLoop();
 }
 
 function pauseGame() {
@@ -316,7 +327,88 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // ---------------------------------------------------------------
-// 5. Sound delay: tap along to clicks, and measure how late you hear them.
+// 5. Practice: four bars go around until you leave, with four clicks before
+//    each time. Nothing here counts towards your best score.
+// ---------------------------------------------------------------
+const PART_BARS = 4;
+let partPicked = 0;      // 0 is the first four bars
+let tempo = 70;          // percent of the song's real speed
+const partCount = () => Math.floor(song.bars / PART_BARS);
+function partBars(i) {   // the last part also takes the bars left over
+  const from = i * PART_BARS;
+  return { from, to: i === partCount() - 1 ? song.bars : from + PART_BARS };
+}
+const barsText = ({ from, to }) => `${from + 1}\u2013${to}`;
+
+// Coming from a pause, start with the part you were in. From the results,
+// start with the part you missed the most in.
+function openPractice() {
+  if (mode === "paused" && !practice) partPicked = Math.floor(pausedAt / BAR / PART_BARS);
+  if (mode === "results") {
+    const missed = Array(partCount()).fill(0);
+    for (const n of notes) {
+      const part = Math.min(partCount() - 1, Math.floor(n.time / BAR / PART_BARS + 0.001));
+      missed[part] += (n.result === "miss") + (n.held === "miss");
+    }
+    if (Math.max(...missed)) partPicked = missed.indexOf(Math.max(...missed));
+  }
+  show("practice");
+  const steps = Array(song.bars).fill(0);
+  for (const n of notes) steps[Math.floor(n.time / BAR + 0.001)]++;
+  $("strip").innerHTML = steps.map((n, bar) => `<button type="button" aria-label="Bar ${bar + 1}"><b style="height:${8 + 92 * n / Math.max(...steps)}%"></b></button>`).join("");
+  [...$("strip").children].forEach((block, bar) => block.addEventListener("click", () => pickPart(Math.floor(bar / PART_BARS))));
+  pickPart(partPicked);
+}
+function pickPart(i) {
+  partPicked = Math.min(partCount() - 1, Math.max(0, i));
+  showPractice();
+}
+function showPractice() {
+  const { from, to } = partBars(partPicked), name = song.partOf(from);
+  $("practice-song").textContent = `${song.title}  Lv.${song.charts[level].level}`;
+  $("part-name").textContent = name[0].toUpperCase() + name.slice(1);
+  $("part").textContent = barsText({ from, to });
+  $("tempo").textContent = tempo + "%";
+  [...$("strip").children].forEach((block, bar) => block.classList.toggle("on", bar >= from && bar < to));
+}
+
+let making = false;
+async function startPractice() {
+  if (making) return;
+  making = true;
+  try {
+    await wakeAudio();
+    const part = { ...partBars(partPicked), tempo: tempo / 100 }, stillHere = () => mode === "practice";
+    const sides = await buildSong(song, () => {}, stillHere, part);
+    if (!sides || !stillHere()) return;
+    practice = { ...part, buffer: toBuffer(sides), loop: 0 };
+    setTempo(song.bpm * part.tempo, 1 + part.to - part.from);   // one bar of clicks, then the part
+    await startGame();
+  } finally { making = false; }
+}
+function endPractice() {
+  practice = null;
+  useSong(song);
+  loadChart(level);
+}
+// The notes for one time around. Two are kept ready, so the next one is already on its way up.
+function practiceNotes(loop) {
+  const bars = [".", ...song.charts[level].bars.slice(practice.from, practice.to)], start = loop * SONG_LENGTH;
+  return readChart(bars).map(n => ({
+    lane: n.lane, loop, time: start + n.time, ...(n.until && { until: start + Math.min(n.until, SONG_LENGTH) }),
+  }));
+}
+function nextLoop() {
+  const done = notes.filter(n => n.loop === practice.loop);
+  const missed = done.reduce((sum, n) => sum + (n.result === "miss") + (n.held === "miss"), 0);
+  word = missed ? missed + " MISS" : "CLEAR";
+  wordAt = performance.now() + 500;
+  practice.loop++;
+  notes = [...notes.filter(n => n.loop >= practice.loop), ...practiceNotes(practice.loop + 1)];
+}
+
+// ---------------------------------------------------------------
+// 6. Sound delay: tap along to clicks, and measure how late you hear them.
 // ---------------------------------------------------------------
 const CLICK_GAP = 0.6;   // seconds between clicks
 const TAPS = 12;
@@ -369,7 +461,7 @@ function timingTap(pageMs) {
 }
 
 // ---------------------------------------------------------------
-// 6. The pad. In the menus each panel does what the screen says next to its arrow.
+// 7. The pad. In the menus each panel does what the screen says next to its arrow.
 // ---------------------------------------------------------------
 const MENU_KEYS = {        // lanes: 0 ↙  1 ↖  2 center  3 ↗  4 ↘
   select: {
@@ -377,10 +469,11 @@ const MENU_KEYS = {        // lanes: 0 ↙  1 ↖  2 center  3 ↗  4 ↘
     4: () => pickingSong ? moveSong(1) : pickLevel(level + 1),
     1: () => pickStage(true), 3: () => show("options"), 2: () => confirm(),
   },
-  options: { 1: () => pickRow(row - 1), 0: () => pickRow(row + 1), 3: () => changeRow(1), 4: () => changeRow(-1), 2: () => show("select") },
+  options: { 1: () => pickRow(pickedRow() - 1), 0: () => pickRow(pickedRow() + 1), 3: () => changeRow(1), 4: () => changeRow(-1), 2: () => show("select") },
   timing: { 0: closeTiming },
-  paused: { 2: resumeGame, 1: startGame, 0: () => show("select") },
-  results: { 2: startGame, 0: () => show("select"), 3: fixDrift },
+  practice: { 1: () => pickRow(pickedRow() + 1), 0: () => show("select"), 3: () => changeRow(1), 4: () => changeRow(-1), 2: startPractice },
+  paused: { 2: resumeGame, 1: startGame, 3: openPractice, 0: () => show("select") },
+  results: { 2: startGame, 0: () => show("select"), 1: openPractice, 3: fixDrift },
 };
 function menuKey(lane) {
   if (mode === "results" && performance.now() - shownAt < 900) return; // still tapping the last notes
@@ -394,6 +487,7 @@ for (const mark of document.querySelectorAll("i[data-key]")) mark.innerHTML = ma
 for (const [id, action] of Object.entries({
   start: () => confirm(), again: startGame, restart: startGame, resume: resumeGame, pause: pauseGame,
   "close-timing": closeTiming, "fix-drift": fixDrift, "open-options": () => show("options"), "close-options": () => show("select"),
+  "start-practice": startPractice, "leave-practice": () => show("select"), "paused-practice": openPractice, "results-practice": openPractice,
   quit: () => show("select"), "to-select": () => show("select"),
 })) $(id).addEventListener("click", action);
 
@@ -455,7 +549,7 @@ document.addEventListener("keydown", e => {
 });
 
 // ---------------------------------------------------------------
-// 7. Every frame
+// 8. Every frame
 // ---------------------------------------------------------------
 function frame(ms) {
   requestAnimationFrame(frame);
@@ -463,13 +557,18 @@ function frame(ms) {
   if (mode !== "playing") return drawMenu(calm.matches ? 0.6 : ms / 1000);
   const now = songTime();
   advance(now);
+  let bar = Math.max(0, Math.floor(now / BAR)), footer = [`${song.title}  Lv.${song.charts[level].level}`, score().toLocaleString("en-US")];
+  if (practice) {
+    bar = practice.from + Math.max(0, bar % SONG_BARS - 1);
+    footer = [`Bars ${barsText(practice)}  ${practice.tempo * 100}%`, `Loop ${practice.loop + 1}`];
+  }
   drawPlay({
-    now, speed: saved.speed, notes, lit, life, word, wordAt, combo, score: score(), title: song.title, level: song.charts[level].level,
-    progress: now / SONG_LENGTH, part: song.partOf(Math.max(0, Math.floor(now / BAR))), calm: calm.matches,
+    now, speed: saved.speed, notes, lit, life, word, wordAt, combo, footer,
+    progress: now / SONG_LENGTH - (practice?.loop ?? 0), part: song.partOf(bar), calm: calm.matches,
     isGone: n => n.result && n.result !== "miss", isOn: n => n.until && n.result && !n.held,
     isBroken: n => n.held === "miss", isPressed: lane => fingers[lane].size > 0,
   });
-  if (now > SONG_LENGTH - BAR * 0.25) finish();
+  if (!practice && now > SONG_LENGTH - BAR * 0.25) finish();
 }
 
 // ---------------------------------------------------------------
@@ -478,7 +577,6 @@ function frame(ms) {
 const lastSong = () => Math.max(0, SONGS.findIndex(s => s.id === saved.song));
 pickSong(lastSong());
 pickStage(true);
-pickRow(0);
 resize();
 document.fonts?.load("italic 800 40px Kanit").then(() => {   // draw the pictures again once the lettering has loaded
   const at = SONGS.indexOf(song);

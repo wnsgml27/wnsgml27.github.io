@@ -143,3 +143,9 @@ dd { font-size: 20px; font-variant-numeric: tabular-nums; margin: 0; }
   .pads [data-lane="4"] { grid-area: 3 / 3; }
   .pads .second { display: grid; grid-area: 2 / 3; }
 }
+
+/* practice: one block per bar, taller where there are more steps */
+.strip { height: 54px; flex: none; margin: 0 -14px; padding: 6px 14px 0; display: flex; align-items: flex-end; background: rgb(11 12 13 / 0.8); }
+.strip button { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.strip b { flex: 1; margin-right: 2px; background: #6b7378; }
+.strip .on b { background: var(--yellow); }

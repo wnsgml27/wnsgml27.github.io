@@ -24,7 +24,11 @@ real cabinet. Draw all art ourselves: no Pump It Up logos, art or songs.
 - [x] New look: a dance machine
 - [x] Easy and Hard charts next to the current one, with a best score for each
 - [x] A second original song and a song picker
-- [ ] Practice mode: loop a section at a slower speed
+- [x] Practice mode: loop a section at a slower speed
+- [ ] Play your own song files: pick an audio file on the phone, find its beat
+      and make steps at three levels. The file is saved on the phone only and
+      never uploaded. (Junehee wants to play real Pump It Up songs. We can't
+      put those in the game or take them from YouTube, but files they own work.)
 - [ ] Chart editor on the phone, with import and export as text
 - [ ] Better feedback on hits, combos and results
 - [ ] Performance on older phones

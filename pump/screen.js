@@ -8,7 +8,7 @@ const COLORS = [                      // main color and its lit side
   ["#e0162b", "#ff5262"],             // ↗
   ["#1c6fe0", "#4aa3ff"],             // ↘
 ];
-const JUDGE_COLORS = { PERFECT: "#6fdcff", GREAT: "#63e06a", MISS: "#ff4658", READY: "#fff" };
+const JUDGE_COLORS = { PERFECT: "#6fdcff", GREAT: "#63e06a", MISS: "#ff4658", READY: "#fff", CLEAR: "#ffc60a" };
 
 // Shapes sit in a box from -1 to 1. The arrow points up left and is turned for the others.
 const ARROW = "M-.92-.92H.46V-.4H.16L.92.36.36.92-.4.16V.46H-.92Z";
@@ -142,7 +142,7 @@ function drawBody(note, y, tail, isHeld, isBroken) {
 }
 
 // view: { now, speed, notes, isGone(note), isOn(note), isBroken(note), isPressed(lane), lit, life,
-//         word, wordAt, combo, score, title, level, progress, part, calm }
+//         word, wordAt, combo, footer: [left, right], progress, part, calm }
 function drawPlay(view) {
   const { now, notes } = view, ms = performance.now();
   const beats = now / BEAT, beat = ((beats % 1) + 1) % 1;
@@ -184,7 +184,7 @@ function drawPlay(view) {
   if (view.word && age < 0.9) {
     const grow = view.calm ? 1 : 1 + 0.3 * Math.max(0, 1 - age / 0.09);
     pen.globalAlpha = Math.min(1, (0.9 - age) / 0.25);
-    letters(view.word, width / 2, middle, 40 * grow, JUDGE_COLORS[view.word]);
+    letters(view.word, width / 2, middle, 40 * grow, JUDGE_COLORS[view.word] ?? JUDGE_COLORS.MISS);
     if (view.combo >= 4) {
       letters("COMBO", width / 2, middle + 32, 15, "#fff");
       letters(view.combo, width / 2, middle + 62, 42 * grow, "#fff");
@@ -192,11 +192,11 @@ function drawPlay(view) {
     pen.globalAlpha = 1;
   }
 
-  // song, level and score along the bottom
+  // song, level and score along the bottom (bars, tempo and loop in practice)
   pen.fillStyle = "#0b0c0d"; pen.fillRect(0, height - 28, width, 28);
   pen.fillStyle = "#ffc60a"; pen.fillRect(0, height - 28, width * Math.min(1, Math.max(0, view.progress)), 3);
   pen.fillStyle = "#fff"; pen.textBaseline = "middle";
   pen.font = '500 15px Kanit, sans-serif';
-  pen.textAlign = "left"; pen.fillText(`${view.title}  Lv.${view.level}`, 10, height - 12);
-  pen.textAlign = "right"; pen.fillText(view.score.toLocaleString("en-US"), width - 10, height - 12);
+  pen.textAlign = "left"; pen.fillText(view.footer[0], 10, height - 12);
+  pen.textAlign = "right"; pen.fillText(view.footer[1], width - 10, height - 12);
 }

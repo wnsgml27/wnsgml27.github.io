@@ -40,7 +40,7 @@
     <section id="screen-options" hidden>
       <h2>Options</h2>
       <div class="rows">
-        <div class="row" data-row="speed">
+        <div class="row on" data-row="speed">
           <span>Speed</span>
           <button type="button" data-by="-1" aria-label="Slower"></button>
           <output id="speed"></output>
@@ -55,6 +55,9 @@
         <div class="row" data-row="timing">
           <button type="button" data-by="1" class="wide">Measure delay for earbuds</button>
         </div>
+        <div class="row" data-row="practice">
+          <button type="button" data-by="1" class="wide">Practice a part of the song</button>
+        </div>
       </div>
       <p><a href="https://junehee.io/">junehee.io</a></p>
       <div class="acts"><button type="button" id="close-options"><i data-key="2"></i>Done</button></div>
@@ -68,11 +71,37 @@
       <div class="acts"><button type="button" id="close-timing"><i data-key="0"></i>Done</button></div>
     </section>
 
+    <!-- Practice: loop a few bars, as slowly as you like. The strip is the whole song, one block per bar. -->
+    <section id="screen-practice" hidden>
+      <h2>Practice</h2>
+      <p id="practice-song"></p>
+      <div class="strip" id="strip"></div>
+      <div class="rows">
+        <div class="row on" data-row="part">
+          <span id="part-name"></span>
+          <button type="button" data-by="-1" aria-label="Earlier part"></button>
+          <output id="part"></output>
+          <button type="button" data-by="1" aria-label="Later part"></button>
+        </div>
+        <div class="row" data-row="tempo">
+          <span>Song speed</span>
+          <button type="button" data-by="-1" aria-label="Slower song"></button>
+          <output id="tempo"></output>
+          <button type="button" data-by="1" aria-label="Faster song"></button>
+        </div>
+      </div>
+      <div class="acts">
+        <button type="button" id="leave-practice"><i data-key="0"></i>Song select</button>
+        <button type="button" id="start-practice"><i data-key="2"></i>Start</button>
+      </div>
+    </section>
+
     <section id="screen-paused" hidden>
       <h2>Paused</h2>
       <div class="list">
         <button type="button" id="resume"><i data-key="2"></i>Resume</button>
         <button type="button" id="restart"><i data-key="1"></i>Restart</button>
+        <button type="button" id="paused-practice"><i data-key="3"></i>Practice</button>
         <button type="button" id="quit"><i data-key="0"></i>Song select</button>
       </div>
     </section>
@@ -91,6 +120,7 @@
       <button type="button" id="fix-drift" hidden><i data-key="3"></i><span id="drift"></span></button>
       <div class="acts">
         <button type="button" id="to-select"><i data-key="0"></i>Song select</button>
+        <button type="button" id="results-practice"><i data-key="1"></i>Practice</button>
         <button type="button" id="again"><i data-key="2"></i>Again</button>
       </div>
     </section>
