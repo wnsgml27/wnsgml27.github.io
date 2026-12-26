@@ -4,100 +4,113 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Pocket Pump</title>
-  <meta name="claude:search" content="A five-panel rhythm game for phones, played with two thumbs. Arrows rise to the top in time with an original electronic song, and each tap is scored Perfect, Great or Miss. Dark purple stage with red, blue and yellow arrows, like an arcade dance game.">
-  <meta name="theme-color" content="#121016">
+  <meta name="claude:search" content="A five-panel rhythm game for phones, played with two thumbs on a dance pad drawn at the bottom of the screen. Pick a level, then hit red, blue and yellow arrows as they rise to the top in time with an original electronic song. Taps and holds are scored Perfect, Great or Miss, like an arcade dance machine.">
+  <meta name="theme-color" content="#0b0c0d">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kanit:ital,wght@0,500;1,800&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<main class="game" id="game">
+<main class="machine">
 
-  <header class="hud" id="hud" hidden>
-    <span class="score" id="score">0</span>
-    <button class="icon" id="pause" type="button" aria-label="Pause">
-      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3h3.5v14H5zM11.5 3H15v14h-3.5z"/></svg>
-    </button>
-    <div class="progress"><i id="progress"></i></div>
-  </header>
-
-  <div class="field" id="field">
+  <!-- The machine's screen. screen.js draws the background, arrows, gauge and
+       judgment on the canvas. The sections are the menus on top of it. -->
+  <div class="screen">
     <canvas id="canvas" aria-hidden="true"></canvas>
-    <p class="judge" id="judge" aria-hidden="true"></p>
-    <p class="combo" id="combo" aria-hidden="true"></p>
+    <button id="pause" type="button" aria-label="Pause" hidden></button>
+
+    <!-- Song select -->
+    <section id="screen-select">
+      <h1 class="hide">Pocket Pump</h1>
+      <div class="jacket"><canvas id="jacket" role="img" aria-label="Full Mode"></canvas></div>
+      <p class="about"><span>BPM 132</span><span id="best"></span></p>
+      <div class="balls" id="balls" role="group" aria-label="Level"></div>
+      <div class="acts">
+        <button type="button" id="open-options"><i data-key="3"></i>Options</button>
+        <button type="button" id="start" disabled><i data-key="2"></i><span id="start-text">Loading</span></button>
+      </div>
+    </section>
+
+    <section id="screen-options" hidden>
+      <h2>Options</h2>
+      <div class="rows">
+        <div class="row" data-row="speed">
+          <span>Speed</span>
+          <button type="button" data-by="-1" aria-label="Slower"></button>
+          <output id="speed"></output>
+          <button type="button" data-by="1" aria-label="Faster"></button>
+        </div>
+        <div class="row" data-row="offset">
+          <span>Sound delay</span>
+          <button type="button" data-by="-1" aria-label="Less delay"></button>
+          <output id="offset"></output>
+          <button type="button" data-by="1" aria-label="More delay"></button>
+        </div>
+        <div class="row" data-row="timing">
+          <button type="button" data-by="1" class="wide">Measure delay for earbuds</button>
+        </div>
+      </div>
+      <p><a href="https://junehee.io/">junehee.io</a></p>
+      <div class="acts"><button type="button" id="close-options"><i data-key="2"></i>Done</button></div>
+    </section>
+
+    <section id="screen-timing" hidden>
+      <h2>Sound delay</h2>
+      <p>Wireless earbuds play late. Hit the center panel on every click.</p>
+      <p class="dots" id="dots" aria-hidden="true"></p>
+      <p id="timing-note" role="status"></p>
+      <div class="acts"><button type="button" id="close-timing"><i data-key="0"></i>Done</button></div>
+    </section>
+
+    <section id="screen-paused" hidden>
+      <h2>Paused</h2>
+      <div class="list">
+        <button type="button" id="resume"><i data-key="2"></i>Resume</button>
+        <button type="button" id="restart"><i data-key="1"></i>Restart</button>
+        <button type="button" id="quit"><i data-key="0"></i>Song select</button>
+      </div>
+    </section>
+
+    <section id="screen-results" hidden>
+      <div class="result">
+        <dl>
+          <div class="perfect"><dt>Perfect</dt><dd id="n-perfect"></dd></div>
+          <div class="great"><dt>Great</dt><dd id="n-great"></dd></div>
+          <div class="miss"><dt>Miss</dt><dd id="n-miss"></dd></div>
+          <div><dt>Max combo</dt><dd id="n-combo"></dd></div>
+          <div class="total"><dt>Score</dt><dd id="final"></dd></div>
+        </dl>
+        <div class="rank"><p id="grade"></p><p id="verdict"></p></div>
+      </div>
+      <button type="button" id="fix-drift" hidden><i data-key="3"></i><span id="drift"></span></button>
+      <div class="acts">
+        <button type="button" id="to-select"><i data-key="0"></i>Song select</button>
+        <button type="button" id="again"><i data-key="2"></i>Again</button>
+      </div>
+    </section>
   </div>
 
-  <!-- The five panels. game.js draws an arrow in each one.
+  <!-- The dance pad: five panels with steel plates between them.
        The second center panel only shows when the phone is sideways. -->
   <div class="pads" id="pads">
     <button type="button" data-lane="1" aria-label="up left"></button>
+    <div class="plate top"><b>Pocket<br>Pump</b></div>
     <button type="button" data-lane="3" aria-label="up right"></button>
+    <div class="plate left"></div>
     <button type="button" data-lane="2" aria-label="center"></button>
-    <button type="button" data-lane="2" aria-label="center" class="second"></button>
+    <div class="plate right"></div>
     <button type="button" data-lane="0" aria-label="down left"></button>
+    <div class="plate bottom"></div>
     <button type="button" data-lane="4" aria-label="down right"></button>
+    <button type="button" data-lane="2" aria-label="center" class="second"></button>
   </div>
-
-  <!-- ===== TITLE ===== -->
-  <section class="screen" id="screen-title">
-    <h1>Pocket Pump</h1>
-    <p class="song">Full Mode <span>132 BPM, one minute</span></p>
-    <button class="big" id="start" type="button" disabled>Loading song</button>
-    <div class="setting">
-      <span id="speed-label">Arrow speed</span>
-      <div class="stepper" role="group" aria-labelledby="speed-label">
-        <button type="button" id="slower" aria-label="Slower">−</button>
-        <output id="speed">4</output>
-        <button type="button" id="faster" aria-label="Faster">+</button>
-      </div>
-    </div>
-    <div class="setting">
-      <span>Timing <output id="offset"></output></span>
-      <button class="small" id="open-timing" type="button">Set timing</button>
-    </div>
-    <p class="note" id="best"></p>
-    <p class="note keys">Keyboard: V T G Y B, laid out like the panels</p>
-    <a class="note" href="https://junehee.io/">Back to junehee.io</a>
-  </section>
-
-  <!-- ===== SET TIMING ===== -->
-  <section class="screen" id="screen-timing" hidden>
-    <h2>Set timing</h2>
-    <p>Wireless earbuds play sound late. Tap the button on every click and the game will line up with what you hear.</p>
-    <button class="tapper" id="tapper" type="button">Tap to the clicks</button>
-    <p class="note" id="timing-note" role="status"></p>
-    <button class="small" id="close-timing" type="button">Done</button>
-  </section>
-
-  <!-- ===== PAUSED ===== -->
-  <section class="screen" id="screen-paused" hidden>
-    <h2>Paused</h2>
-    <button class="big" id="resume" type="button">Resume</button>
-    <button class="small" id="restart" type="button">Restart</button>
-    <button class="small" id="quit" type="button">Quit</button>
-  </section>
-
-  <!-- ===== RESULTS ===== -->
-  <section class="screen" id="screen-results" hidden>
-    <h2 class="grade" id="grade"></h2>
-    <p class="final" id="final"></p>
-    <dl>
-      <div><dt>Perfect</dt><dd id="n-perfect"></dd></div>
-      <div><dt>Great</dt><dd id="n-great"></dd></div>
-      <div><dt>Miss</dt><dd id="n-miss"></dd></div>
-      <div><dt>Max combo</dt><dd id="n-combo"></dd></div>
-    </dl>
-    <p class="note" id="drift"></p>
-    <button class="small" id="fix-drift" type="button" hidden>Adjust timing</button>
-    <button class="big" id="again" type="button">Play again</button>
-    <button class="small" id="to-title" type="button">Menu</button>
-  </section>
 
 </main>
 
 <script src="song.js"></script>
 <script src="chart.js"></script>
+<script src="screen.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

@@ -1,38 +1,84 @@
 // ---------------------------------------------------------------
-// Pocket Pump: the game itself.
-// song.js makes the music, chart.js holds the steps.
+// Pocket Pump: rules, sound, menus and keys.
+// song.js makes the music, chart.js holds the steps, screen.js draws.
 // ---------------------------------------------------------------
 const $ = id => document.getElementById(id);
 
 // Tune the feel of the game here.
 const PERFECT = 0.050;   // seconds early or late that still count
 const GREAT = 0.110;
+const LET_GO = 0.25;     // how long a hold can be released before it breaks
 const LEAD_IN = 2;       // quiet seconds before the song starts
-const COLORS = ["#45a2ff", "#ff5263", "#ffd045", "#ff5263", "#45a2ff"]; // ↙ ↖ center ↗ ↘
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
-const notes = readChart(CHART);  // { time, lane } and, once played, { result }
+// The chart being played. Notes are { time, lane, until? } and, once played, { result, held }.
+let level = 1, notes, total;
+function loadChart(i) {
+  level = i;
+  notes = readChart(CHARTS[level].bars);
+  total = notes.length + notes.filter(n => n.until).length; // a hold counts twice: press and hold
+}
 
 // ---------------------------------------------------------------
 // 1. Settings, remembered on this phone.
 // ---------------------------------------------------------------
-const saved = { speed: 4, offset: null, best: 0 };  // offset in ms, null = automatic
+const saved = { speed: 4, offset: null, level: 1, scores: {} };  // offset in ms, null = automatic
 try { Object.assign(saved, JSON.parse(localStorage.getItem("pocket-pump"))); } catch {}
+if (saved.best) { saved.scores["full-mode-7"] = saved.best; delete saved.best; } // from the first version
+const scoreKey = () => "full-mode-" + CHARTS[level].level;
 function save() {
   try { localStorage.setItem("pocket-pump", JSON.stringify(saved)); } catch {}
   showSettings();
 }
 function showSettings() {
   $("speed").textContent = saved.speed;
-  $("offset").textContent = saved.offset === null ? "auto" : saved.offset + " ms";
-  $("best").textContent = saved.best ? "Best score " + saved.best.toLocaleString("en-US") : "";
+  $("offset").textContent = saved.offset === null ? "Auto" : saved.offset + " ms";
+  const best = saved.scores[scoreKey()];
+  $("best").textContent = best ? `Best ${best.toLocaleString("en-US")} ${gradeOf(best)}` : "";
 }
-function changeSpeed(by) {
-  saved.speed = Math.min(8, Math.max(1, saved.speed + by));
+
+// Level balls
+function pickLevel(i) {
+  loadChart(Math.min(CHARTS.length - 1, Math.max(0, i)));
+  saved.level = level;
   save();
+  [...$("balls").children].forEach((ball, n) => {
+    ball.classList.toggle("on", n === level);
+    ball.setAttribute("aria-pressed", n === level);
+  });
 }
-$("slower").addEventListener("click", () => changeSpeed(-1));
-$("faster").addEventListener("click", () => changeSpeed(1));
+CHARTS.forEach((chart, i) => {
+  const ball = document.createElement("button");
+  ball.type = "button";
+  ball.textContent = chart.level;
+  ball.setAttribute("aria-label", "Level " + chart.level);
+  ball.addEventListener("click", () => pickLevel(i));
+  $("balls").append(ball);
+});
+
+// The option rows. by is +1 or -1.
+const ROWS = {
+  speed(by) { saved.speed = Math.min(8, Math.max(1, saved.speed + by)); },
+  offset(by) {
+    const from = saved.offset ?? (audio ? delay() * 1000 : 0);
+    saved.offset = Math.min(500, Math.max(-100, Math.round(from / 5) * 5 + by * 5));
+  },
+  timing() { openTiming(); },
+};
+const rows = [...document.querySelectorAll(".row")];
+let row = 0;
+function pickRow(i) {
+  row = (i + rows.length) % rows.length;
+  rows.forEach((r, n) => r.classList.toggle("on", n === row));
+}
+function changeRow(by) { ROWS[rows[row].dataset.row](by); save(); }
+rows.forEach((r, i) => {
+  r.addEventListener("click", e => {
+    pickRow(i);
+    const button = e.target.closest("button");
+    if (button) changeRow(+button.dataset.by);
+  });
+});
 
 // ---------------------------------------------------------------
 // 2. Sound and the clock. The song is the clock: notes are placed by
@@ -83,52 +129,53 @@ function stopSong() {
 // ---------------------------------------------------------------
 // 3. Screens
 // ---------------------------------------------------------------
-let mode = "title";      // title, timing, playing, paused or results
+let mode = "select";     // select, options, timing, playing, paused or results
+let shownAt = 0;
 function show(name) {
   mode = name;
-  for (const s of ["title", "timing", "paused", "results"]) $("screen-" + s).hidden = s !== name;
-  $("hud").hidden = name !== "playing" && name !== "paused";
-  if (name === "title") { $("combo").textContent = $("judge").textContent = ""; }
+  shownAt = performance.now();
+  for (const s of ["select", "options", "timing", "paused", "results"]) $("screen-" + s).hidden = s !== name;
+  $("pause").hidden = name !== "playing";
 }
 
 // ---------------------------------------------------------------
 // 4. Playing: start, hit, miss, finish
 // ---------------------------------------------------------------
-let tally, combo, maxCombo, errors, pausedAt;
+let tally, combo, maxCombo, errors, pausedAt, word, wordAt, life;
+const fingers = [new Set(), new Set(), new Set(), new Set(), new Set()]; // what is pressing each lane
+const lit = [0, 0, 0, 0, 0];     // when each lane was last hit
+const LIFE = { perfect: 0.02, great: 0.01, miss: -0.06 };  // the gauge is only for show: you always finish the song
+const WORDS = { perfect: "PERFECT", great: "GREAT", miss: "MISS" };
 
 async function startGame() {
+  if (!samples) return;
   await wakeAudio();
   stopSong();
-  notes.forEach(n => delete n.result);
+  for (const n of notes) { delete n.result; delete n.held; delete n.lastHeld; }
   tally = { perfect: 0, great: 0, miss: 0 };
   combo = maxCombo = 0;
   errors = [];
-  $("judge").textContent = $("combo").textContent = "";
-  $("score").textContent = "0";
-  sparks.length = 0;
+  life = 0.5;
+  word = "READY";
+  wordAt = performance.now() + 600;  // shown a little longer than a judgment
   playSongFrom(-LEAD_IN);
   show("playing");
 }
 
-const score = () => Math.round(1000000 * (tally.perfect + tally.great * 0.6) / notes.length);
+const score = () => Math.round(1000000 * (tally.perfect + tally.great * 0.6) / total);
 
-function judge(note, result) {
-  note.result = result;
+function judge(note, result, part = "result") {  // part is "result" for the press, "held" for the hold
+  note[part] = result;
   tally[result]++;
   combo = result === "miss" ? 0 : combo + 1;
   maxCombo = Math.max(maxCombo, combo);
-  if (result !== "miss") sparks.push({ lane: note.lane, at: performance.now(), result });
-
-  $("score").textContent = score().toLocaleString("en-US");
-  $("combo").textContent = combo >= 4 ? combo : "";
-  const label = $("judge");
-  label.textContent = result[0].toUpperCase() + result.slice(1);
-  label.className = "judge " + result;
-  void label.offsetWidth;            // restart the animation
-  label.classList.add("pop");
+  if (result !== "miss") lit[note.lane] = performance.now();
+  life = Math.min(1, Math.max(0, life + LIFE[result]));
+  word = WORDS[result];
+  wordAt = performance.now();
 }
 
-// A panel was pressed. Take the oldest waiting note in that lane that is close enough.
+// A key was pressed. Take the oldest waiting note in that lane that is close enough.
 function step(lane, pageMs) {
   flash(lane);
   if (mode !== "playing") return;
@@ -138,6 +185,24 @@ function step(lane, pageMs) {
   const error = now - note.time;
   errors.push(error);
   judge(note, Math.abs(error) <= PERFECT ? "perfect" : "great");
+}
+
+// Holds: keep a finger on the key until the tail arrives.
+// Slipping off for a moment is fine, and so is grabbing it late.
+function checkHold(note, now) {
+  if (fingers[note.lane].size) note.lastHeld = now;
+  const since = Math.max(note.lastHeld ?? 0, note.time + GREAT);
+  if (now - since > LET_GO) judge(note, "miss", "held");
+  else if (now >= note.until) judge(note, "perfect", "held");
+}
+
+// Moves the game along to this point in the song.
+function advance(now) {
+  for (const n of notes) {
+    if (n.time > now) break;
+    if (!n.result && n.time < now - GREAT) judge(n, "miss");
+    if (n.until && n.result && !n.held) checkHold(n, now);
+  }
 }
 
 function pauseGame() {
@@ -152,31 +217,34 @@ async function resumeGame() {
   show("playing");
 }
 
+let drift = 0;           // how late (or early, if negative) the last play was, in ms
 function finish() {
   stopSong();
-  const s = score(), all = tally.miss === 0;
-  const isBest = s > saved.best;
-  $("grade").textContent = s === 1000000 ? "SSS" : all && s >= 900000 ? "SS" : s >= 900000 ? "S" : s >= 800000 ? "A" : s >= 650000 ? "B" : s >= 500000 ? "C" : "D";
+  const s = score(), best = saved.scores[scoreKey()] ?? 0, isBest = s > best;
+  $("grade").textContent = gradeOf(s);
+  $("grade").className = gradeOf(s).length > 1 ? "long" : "";
   $("final").textContent = s.toLocaleString("en-US");
+  $("verdict").textContent = isBest ? "New best" : "Best " + best.toLocaleString("en-US");
   $("n-perfect").textContent = tally.perfect;
   $("n-great").textContent = tally.great;
   $("n-miss").textContent = tally.miss;
   $("n-combo").textContent = maxCombo;
-
-  const drift = errors.length ? Math.round(1000 * middle(errors)) : 0;
-  const off = errors.length >= 20 && Math.abs(drift) >= 12;
-  $("drift").textContent = (isBest ? "New best score. " : "") +
-    (off ? `Your steps were about ${Math.abs(drift)} ms ${drift > 0 ? "late" : "early"}.` : "");
-  $("fix-drift").hidden = !off;
-  $("fix-drift").onclick = () => {
-    saved.offset = Math.round(delay() * 1000) + drift;
-    save();
-    $("fix-drift").hidden = true;
-    $("drift").textContent = "Timing adjusted for your next play.";
-  };
-  if (isBest) { saved.best = s; save(); }
-  $("combo").textContent = $("judge").textContent = "";
+  drift = errors.length >= 20 ? Math.round(1000 * middle(errors)) : 0;
+  $("fix-drift").hidden = Math.abs(drift) < 12;
+  $("drift").textContent = `You step ${Math.abs(drift)} ms ${drift > 0 ? "late" : "early"}. Fix it`;
+  if (isBest) { saved.scores[scoreKey()] = s; save(); }
   show("results");
+}
+function fixDrift() {
+  if ($("fix-drift").hidden) return;
+  saved.offset = Math.round(delay() * 1000) + drift;
+  save();
+  $("fix-drift").hidden = true;
+  $("verdict").textContent = "Timing fixed";
+}
+
+function gradeOf(s) {
+  return s === 1000000 ? "SSS" : s >= 950000 ? "SS" : s >= 900000 ? "S" : s >= 800000 ? "A" : s >= 650000 ? "B" : s >= 500000 ? "C" : "D";
 }
 
 function middle(list) { // the median, so one wild tap doesn't matter
@@ -184,13 +252,6 @@ function middle(list) { // the median, so one wild tap doesn't matter
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-$("start").addEventListener("click", startGame);
-$("again").addEventListener("click", startGame);
-$("restart").addEventListener("click", startGame);
-$("pause").addEventListener("click", pauseGame);
-$("resume").addEventListener("click", resumeGame);
-$("quit").addEventListener("click", () => show("title"));
-$("to-title").addEventListener("click", () => show("title"));
 // phone locked, call came in, switched apps
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) return;
@@ -199,18 +260,21 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // ---------------------------------------------------------------
-// 5. Set timing: tap along to clicks, and measure how late you hear them.
+// 5. Sound delay: tap along to clicks, and measure how late you hear them.
 // ---------------------------------------------------------------
 const CLICK_GAP = 0.6;   // seconds between clicks
 const TAPS = 12;
 let firstClick, nextClick, clickTimer, taps;
 
+function showTaps() {
+  $("dots").innerHTML = Array.from({ length: TAPS }, (_, i) => `<b class="${i < taps.length ? "on" : ""}"></b>`).join("");
+}
 async function openTiming() {
   await wakeAudio();
   clockGap = null;
   taps = [];
+  showTaps();
   $("timing-note").textContent = "";
-  $("tapper").textContent = "Tap to the clicks";
   firstClick = nextClick = audio.currentTime + 0.5;
   clearInterval(clickTimer);
   clickTimer = setInterval(() => {   // always keep the next second of clicks lined up
@@ -229,59 +293,73 @@ function click(time) {
 }
 function closeTiming() {
   clearInterval(clickTimer);
-  show("title");
+  show("options");
 }
 function timingTap(pageMs) {
   // how long after the nearest click, counting up to 450 ms late and 150 ms early
   const since = audioTime(pageMs) - firstClick + 0.15;
   taps.push(since - Math.floor(since / CLICK_GAP) * CLICK_GAP - 0.15);
-  if (taps.length < TAPS) {
-    $("tapper").textContent = `${TAPS - taps.length} more`;
-    $("timing-note").textContent = "";
-    return;
-  }
+  showTaps();
+  $("timing-note").textContent = "";
+  if (taps.length < TAPS) return;
   const good = taps.slice(3);        // the first few are for finding the beat
   const mid = middle(good);
   const steady = good.filter(t => Math.abs(t - mid) < 0.06).length >= 6;
   if (steady) { saved.offset = Math.round(mid * 1000); save(); }
   $("timing-note").textContent = steady
-    ? `Set to ${saved.offset} ms. Do this again if you change earbuds or speakers.`
-    : "Those taps were too uneven to use. Try once more.";
-  $("tapper").textContent = "Tap to try again";
+    ? `Set to ${saved.offset} ms. Redo it if you change earbuds.`
+    : "Too uneven to use. Try again.";
   taps = [];
 }
-$("open-timing").addEventListener("click", openTiming);
-$("close-timing").addEventListener("click", closeTiming);
-$("tapper").addEventListener("pointerdown", e => timingTap(e.timeStamp));
-$("tapper").addEventListener("keydown", e => {
-  if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); timingTap(e.timeStamp); }
-});
 
 // ---------------------------------------------------------------
-// 6. The panels: touch and keyboard
+// 6. The pad. In the menus each panel does what the screen says next to its arrow.
 // ---------------------------------------------------------------
-const ARROW = "M-.88-.88H.42V-.42H.12L.88.34.34.88-.42.12V.42H-.88Z";  // points up left
-const CENTER = "M-.55-.85H.55Q.85-.85.85-.55V.55Q.85.85.55.85H-.55Q-.85.85-.85.55V-.55Q-.85-.85-.55-.85ZM0-.38A.38.38 0 1 0 0 .38 .38.38 0 1 0 0-.38Z";
-const TURN = [270, 0, 0, 90, 180];
-const shape = lane => lane === 2 ? CENTER : ARROW;
+const MENU_KEYS = {        // lanes: 0 ↙  1 ↖  2 center  3 ↗  4 ↘
+  select: { 0: () => pickLevel(level - 1), 4: () => pickLevel(level + 1), 3: () => show("options"), 2: startGame },
+  options: { 1: () => pickRow(row - 1), 0: () => pickRow(row + 1), 3: () => changeRow(1), 4: () => changeRow(-1), 2: () => show("select") },
+  timing: { 0: closeTiming },
+  paused: { 2: resumeGame, 1: startGame, 0: () => show("select") },
+  results: { 2: startGame, 0: () => show("select"), 3: fixDrift },
+};
+function menuKey(lane) {
+  if (mode === "results" && performance.now() - shownAt < 900) return; // still tapping the last notes
+  MENU_KEYS[mode]?.[lane]?.();
+}
 
 const pads = [...document.querySelectorAll(".pads button")];
-for (const pad of pads) {
-  const lane = +pad.dataset.lane;
-  pad.innerHTML = `<svg viewBox="-1 -1 2 2" aria-hidden="true"><path transform="rotate(${TURN[lane]})" fill="currentColor" fill-rule="evenodd" d="${shape(lane)}"/></svg>`;
+for (const pad of pads) pad.innerHTML = panelSvg(+pad.dataset.lane);
+for (const mark of document.querySelectorAll("i[data-key]")) mark.innerHTML = markSvg(+mark.dataset.key);
+
+for (const [id, action] of Object.entries({
+  start: startGame, again: startGame, restart: startGame, resume: resumeGame, pause: pauseGame,
+  "close-timing": closeTiming, "fix-drift": fixDrift, "open-options": () => show("options"), "close-options": () => show("select"),
+  quit: () => show("select"), "to-select": () => show("select"),
+})) $(id).addEventListener("click", action);
+
+// Keys stay down while something is pressing them.
+function release(id) {
+  fingers.forEach((set, lane) => {
+    if (set.delete(id) && !set.size) flash(lane);
+  });
 }
+for (const type of ["pointerup", "pointercancel"]) addEventListener(type, e => release(e.pointerId));
+addEventListener("keyup", e => release(e.key.toUpperCase()));
+addEventListener("blur", () => fingers.forEach(set => set.clear()));
 
 const flashTimers = [];
 function flash(lane) {
-  const lit = pads.filter(p => +p.dataset.lane === lane);
-  lit.forEach(p => p.classList.add("hit"));
+  const same = pads.filter(p => +p.dataset.lane === lane);
+  same.forEach(p => p.classList.add("hit"));
   clearTimeout(flashTimers[lane]);
-  flashTimers[lane] = setTimeout(() => lit.forEach(p => p.classList.remove("hit")), 110);
+  flashTimers[lane] = setTimeout(() => {
+    if (!fingers[lane].size) same.forEach(p => p.classList.remove("hit"));
+  }, 90);
 }
 
-// One listener for the whole area. A touch in a gap goes to the nearest panel.
+// One listener for the whole pad. A touch on a steel plate goes to the nearest panel,
+// so your thumbs have more room than the arrows show.
 $("pads").addEventListener("pointerdown", e => {
-  if (mode !== "playing") return;
   e.preventDefault();
   let pad = e.target.closest("button");
   if (!pad) {
@@ -292,134 +370,59 @@ $("pads").addEventListener("pointerdown", e => {
     };
     pad = pads.reduce((a, b) => far(b) < far(a) ? b : a);
   }
-  step(+pad.dataset.lane, e.timeStamp);
+  const lane = +pad.dataset.lane;
+  fingers[lane].add(e.pointerId);
+  step(lane, e.timeStamp);
+  if (mode === "timing" && lane === 2) timingTap(e.timeStamp);
+});
+// Phones only allow sound to start from a finished tap, so menus wait for the click.
+$("pads").addEventListener("click", e => {
+  const pad = e.target.closest("button");
+  if (pad && mode !== "playing") menuKey(+pad.dataset.lane);
 });
 $("pads").addEventListener("contextmenu", e => e.preventDefault());
 
+// On a computer: V T G Y B are the five keys.
 document.addEventListener("keydown", e => {
   if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === "Escape") {
-    if (mode === "playing") pauseGame();
-    else if (mode === "paused") resumeGame();
-    return;
-  }
+  if (e.key === "Escape") return mode === "playing" ? pauseGame() : mode === "paused" ? resumeGame() : undefined;
   const lane = LANES.indexOf(e.key.toUpperCase());
-  if (lane >= 0 && mode === "playing") step(lane, e.timeStamp);
+  if (e.key.length !== 1 || lane < 0) return;
+  fingers[lane].add(e.key.toUpperCase());
+  step(lane, e.timeStamp);
+  if (mode === "timing" && lane === 2) timingTap(e.timeStamp);
+  else if (mode !== "playing") menuKey(lane);
 });
 
 // ---------------------------------------------------------------
-// 7. Drawing the field
+// 7. Every frame
 // ---------------------------------------------------------------
-const canvas = $("canvas"), pen = canvas.getContext("2d");
-let width, height, size, sprites = [], targets = [];
-const sparks = [];       // bursts where a note was just hit
-
-const paths = [ARROW, CENTER].map(d => new Path2D(d));
-
-// Draw each arrow once, then stamp copies of it: much faster on a phone.
-function makeSprite(lane, isTarget, ratio) {
-  const c = document.createElement("canvas");
-  c.width = c.height = Math.ceil(size * ratio);
-  const p = c.getContext("2d"), path = paths[lane === 2 ? 1 : 0];
-  p.translate(c.width / 2, c.height / 2);
-  p.scale(c.width / 2.3, c.width / 2.3);
-  // light always comes from the top, so make the gradient before turning
-  const angle = TURN[lane] * Math.PI / 180;
-  const up = [Math.sin(-angle) * -1, -Math.cos(-angle)].map(v => +v.toFixed(3));
-  const light = p.createLinearGradient(up[0], up[1], -up[0], -up[1]);
-  p.rotate(angle);
-  p.lineJoin = "round";
-  if (isTarget) {
-    p.fillStyle = "rgb(18 16 22 / 0.6)"; p.fill(path, "evenodd");
-    p.strokeStyle = "#c9b6ff"; p.lineWidth = 0.1; p.stroke(path);
-    return c;
-  }
-  p.strokeStyle = "#0b090f"; p.lineWidth = 0.24; p.stroke(path);
-  light.addColorStop(0, "#fff"); light.addColorStop(0.3, COLORS[lane]); light.addColorStop(1, COLORS[lane]);
-  p.fillStyle = light; p.fill(path, "evenodd");
-  p.strokeStyle = "rgb(255 255 255 / 0.85)"; p.lineWidth = 0.07; p.stroke(path);
-  return c;
-}
-
-function resize() {
-  const ratio = Math.min(2, devicePixelRatio || 1);
-  width = canvas.clientWidth; height = canvas.clientHeight;
-  canvas.width = width * ratio; canvas.height = height * ratio;
-  pen.setTransform(ratio, 0, 0, ratio, 0, 0);
-  size = Math.min(width / 5.3, 76);
-  sprites = COLORS.map((_, lane) => makeSprite(lane, false, ratio));
-  targets = COLORS.map((_, lane) => makeSprite(lane, true, ratio));
-}
-new ResizeObserver(resize).observe(canvas);
-
-const laneX = lane => width / 2 + (lane - 2) * size * 1.02;
-const stamp = (img, x, y, s = size) => pen.drawImage(img, x - s / 2, y - s / 2, s, s);
-
-function draw(now, isPlayed) {
-  pen.clearRect(0, 0, width, height);
-  const top = Math.max(size * 0.62, 62) + size * 0.3;      // where notes should be pressed
-  const travel = (height - top) * saved.speed / 3.6;       // pixels per second
-  const beat = calm.matches ? 1 : ((now / BEAT) % 1 + 1) % 1;
-
-  // a soft lane behind the arrows, and a line that pulses on every beat
-  pen.fillStyle = "rgb(18 16 22 / 0.45)";
-  pen.fillRect(laneX(0) - size * 0.6, 0, laneX(4) - laneX(0) + size * 1.2, height);
-  pen.fillStyle = `rgb(201 182 255 / ${0.10 + 0.25 * (1 - beat) ** 2})`;
-  pen.fillRect(laneX(0) - size * 0.6, top - size * 0.56, laneX(4) - laneX(0) + size * 1.2, size * 1.12);
-  for (let lane = 0; lane < 5; lane++) stamp(targets[lane], laneX(lane), top);
-
-  for (const n of notes) {
-    const y = top + (n.time - now) * travel;
-    if (y > height + size) break;                          // the rest are further down
-    if (y < -size || isPlayed(n)) continue;
-    stamp(sprites[n.lane], laneX(n.lane), y);
-  }
-
-  const ms = performance.now();
-  while (sparks.length && ms - sparks[0].at > 260) sparks.shift();
-  for (const s of sparks) {
-    const t = (ms - s.at) / 260;
-    pen.globalAlpha = 1 - t;
-    stamp(sprites[s.lane], laneX(s.lane), top, calm.matches ? size : size * (1 + 0.5 * t));
-    pen.globalAlpha = 1;
-  }
-}
-
-// behind the title, the chorus plays itself
-let demoLast = 0;
-function drawDemo(ms) {
-  const from = 12 * BAR, length = 8 * BAR;
-  const now = calm.matches ? from + 0.6 : from + (ms / 1000) % length;
-  if (!calm.matches) for (const n of notes) {
-    if (n.time > demoLast && n.time <= now) { flash(n.lane); sparks.push({ lane: n.lane, at: ms }); }
-  }
-  demoLast = now;
-  draw(now, n => n.time <= now);
-}
-
 function frame(ms) {
   requestAnimationFrame(frame);
   if (!width) return;
-  if (mode === "title") return drawDemo(ms);
-  if (mode !== "playing") return;
+  if (mode !== "playing") return drawMenu(calm.matches ? 0.6 : ms / 1000);
   const now = songTime();
-  for (const n of notes) {
-    if (n.time > now - GREAT) break;
-    if (!n.result) judge(n, "miss");
-  }
-  draw(now, n => n.result && n.result !== "miss");
-  $("progress").style.transform = `scaleX(${Math.min(1, Math.max(0, now / SONG_LENGTH))})`;
+  advance(now);
+  drawPlay({
+    now, speed: saved.speed, notes, lit, life, word, wordAt, combo, score: score(), title: "Full Mode", level: CHARTS[level].level,
+    progress: now / SONG_LENGTH, part: partOf(Math.max(0, Math.floor(now / BAR))), calm: calm.matches,
+    isGone: n => n.result && n.result !== "miss", isOn: n => n.until && n.result && !n.held,
+    isBroken: n => n.held === "miss", isPressed: lane => fingers[lane].size > 0,
+  });
   if (now > SONG_LENGTH - BAR * 0.25) finish();
 }
 
 // ---------------------------------------------------------------
 // Start
 // ---------------------------------------------------------------
-showSettings();
+pickLevel(saved.level);
+pickRow(0);
 resize();
+drawJacket();
+document.fonts?.load('italic 800 40px Kanit').then(drawJacket);   // again once the lettering has loaded
 requestAnimationFrame(frame);
-buildSong(part => { $("start").textContent = `Loading song ${Math.round(part * 100)}%`; }).then(result => {
+buildSong(part => { $("start-text").textContent = `Loading ${Math.round(part * 100)}%`; }).then(result => {
   samples = result;
-  $("start").textContent = "Start";
+  $("start-text").textContent = "Start";
   $("start").disabled = false;
 });
