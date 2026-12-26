@@ -1,0 +1,151 @@
+/* Pocket Pump: a dance machine, screen on top and pad below.
+   See the design notes in ROADMAP.md. */
+:root {
+  color-scheme: dark;
+  --black: #0b0c0d;
+  --red: #ec1f33;
+  --blue: #1c7cf0;
+  --yellow: #ffc60a;
+  --steel: #aeb3b7;
+  --steel-dark: #7d8388;
+  --cyan: #6fdcff;
+  --green: #63e06a;
+  --font: "Kanit", "Arial Black", system-ui, sans-serif;
+}
+* { box-sizing: border-box; min-width: 0; margin: 0; }
+[hidden] { display: none !important; }
+.hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html, body { height: 100%; }
+body {
+  overflow: hidden; background: var(--black); color: #fff;
+  font: 500 16px/1.25 var(--font);
+  overscroll-behavior: none; -webkit-text-size-adjust: 100%;
+}
+button {
+  font: inherit; color: inherit; background: none; border: 0; border-radius: 0; padding: 0;
+  cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+a { color: inherit; }
+:focus-visible { outline: 3px solid var(--yellow); outline-offset: -3px; }
+
+.machine {
+  height: 100%; max-width: 520px; margin: 0 auto; padding-top: env(safe-area-inset-top, 0px);
+  display: grid; grid-template-rows: minmax(0, 1fr) min(42%, 390px);
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+
+/* ---------- the screen ---------- */
+.screen { position: relative; overflow: hidden; min-height: 0; }
+#canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#pause { position: absolute; top: 0; right: 0; width: 48px; height: 44px; display: grid; place-items: center; }
+#pause::before { content: ""; width: 17px; height: 18px; border: solid #fff; border-width: 0 5px; }
+
+section { position: absolute; inset: 0; padding: 12px 14px 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+h2 { font: italic 800 30px/1 var(--font); }
+i { width: 20px; height: 20px; flex: none; display: block; }
+i[data-key="1"], i[data-key="3"] { color: var(--red); }
+i[data-key="0"], i[data-key="4"] { color: var(--blue); }
+i[data-key="2"] { color: var(--yellow); }
+
+/* what each panel does, along the bottom of the screen */
+.acts { margin: auto -14px -10px; padding: 0 6px; display: flex; justify-content: space-between; background: var(--black); }
+.acts button, #fix-drift { min-height: 44px; padding: 0 8px; display: flex; align-items: center; gap: 8px; }
+.acts button:disabled { opacity: 0.6; cursor: default; }
+#start:only-child, #close-options, #close-timing { margin: 0 auto; }
+
+/* song select */
+#screen-select { align-items: center; }
+#screen-select .acts { align-self: stretch; }
+/* the picked song in the middle, its neighbours looking in from both sides */
+.jackets { flex: 1 1 0; min-height: 90px; align-self: stretch; margin: 0 -14px; display: grid; grid-template: minmax(0, 1fr) / 1fr; justify-items: center; align-items: center; overflow: hidden; }
+.jackets button { grid-area: 1 / 1; height: 100%; max-width: 78%; aspect-ratio: 4 / 3; display: grid; place-items: center; }
+.jackets canvas { width: 100%; max-height: 100%; aspect-ratio: 4 / 3; border: 4px solid #fff; background: #000; }
+.jackets .side { height: 72%; filter: brightness(0.45); }
+#prev-song { justify-self: start; transform: translateX(-62%); }
+#next-song { justify-self: end; transform: translateX(62%); }
+#this-song { z-index: 1; }
+.picking-song #this-song canvas { border-color: var(--yellow); }
+.picking-song .balls button.on { box-shadow: 0 0 0 3px #fff; }
+.about { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 14px; min-height: 20px; }
+.about span:empty { display: none; }
+.balls { display: flex; align-items: center; gap: 12px; height: 74px; }
+.balls button {
+  width: 54px; height: 54px; border-radius: 50%; background: #8e0f1d; color: #fff; border: 3px solid #000;
+  box-shadow: 0 0 0 2px #fff; font: italic 800 25px/1 var(--font); padding-right: 3px;
+}
+.balls button.on { width: 70px; height: 70px; font-size: 36px; background: var(--red); box-shadow: 0 0 0 4px var(--yellow); }
+
+/* options */
+.rows { background: rgb(11 12 13 / 0.8); margin: 4px -14px; }
+.row { display: grid; grid-template-columns: 1fr 48px 62px 48px; align-items: center; height: 46px; padding-left: 14px; border-bottom: 2px solid #000; }
+.row output { text-align: center; font-size: 18px; }
+.row button { height: 46px; display: grid; place-items: center; }
+.row button::before { content: ""; border: 8px solid transparent; border-right: 12px solid currentColor; border-left: 0; }
+.row button[data-by="1"]::before { transform: scaleX(-1); }
+.row .wide { grid-column: 1 / -1; display: flex; align-items: center; }
+.row .wide::before { display: none; }
+.row.on { background: #fff; color: #000; }
+
+/* paused */
+.list { display: grid; background: rgb(11 12 13 / 0.8); margin: 4px -14px; }
+.list button { min-height: 50px; padding: 0 14px; display: flex; align-items: center; gap: 12px; font-size: 18px; border-bottom: 2px solid #000; }
+
+.dots { display: flex; gap: 6px; }
+.dots b { width: 18px; height: 18px; background: #000; border: 2px solid #fff; }
+.dots b.on { background: var(--yellow); }
+
+/* results */
+.result { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: center; margin: auto 0; }
+dl { display: grid; }
+dl div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 4px 10px; margin-left: -14px; padding-left: 14px; background: rgb(11 12 13 / 0.8); border-bottom: 2px solid #000; }
+dt { font-style: italic; font-weight: 800; }
+dd { font-size: 20px; font-variant-numeric: tabular-nums; margin: 0; }
+.perfect dt { color: var(--cyan); } .great dt { color: var(--green); } .miss dt { color: #ff5a68; }
+.total { color: var(--yellow); }
+.rank { text-align: center; }
+#grade { font: italic 800 100px/0.95 var(--font); color: var(--yellow); -webkit-text-stroke: 3px #000; paint-order: stroke fill; letter-spacing: -0.04em; }
+#grade.long { font-size: 66px; }
+#fix-drift { background: #fff; color: #000; margin: 0 -14px; padding: 0 14px; }
+
+/* ---------- the pad ---------- */
+.pads {
+  touch-action: none; background: #000; border-top: 6px solid var(--steel-dark);
+  padding: 4px max(4px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 6px) max(4px, env(safe-area-inset-left, 0px));
+  display: grid; gap: 4px; grid-template: repeat(3, minmax(0, 1fr)) / minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.15fr);
+}
+.pads button { touch-action: none; background: #1a1c1e; border: 3px solid #3b3f43; display: grid; place-items: center; overflow: hidden; }
+.pads svg { height: 100%; width: 100%; padding: 2px; pointer-events: none; }
+.pads button.hit { background: #fff; border-color: #fff; }
+/* brushed steel, one bolt in each corner */
+.plate {
+  background:
+    radial-gradient(circle at 9px 9px, #4b5054 3px, transparent 3.5px),
+    radial-gradient(circle at calc(100% - 9px) 9px, #4b5054 3px, transparent 3.5px),
+    radial-gradient(circle at 9px calc(100% - 9px), #4b5054 3px, transparent 3.5px),
+    radial-gradient(circle at calc(100% - 9px) calc(100% - 9px), #4b5054 3px, transparent 3.5px),
+    repeating-linear-gradient(90deg, #aeb3b7 0 2px, #a7acb0 2px 3px, #b3b8bc 3px 5px);
+  color: #17191b; display: grid; place-items: center;
+}
+.plate b { font: italic 800 clamp(18px, 5.6vw, 26px)/0.9 var(--font); text-align: center; }
+.pads .second { display: none; }
+
+/* ---------- phone sideways: half the pad on each side ---------- */
+@media (orientation: landscape) and (max-height: 520px) {
+  .machine { max-width: none; padding: 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr) min(46%, 420px) minmax(0, 1fr); }
+  .screen { grid-area: 1 / 2; }
+  .pads { grid-area: 1 / 1 / 2 / 4; border: 0; background: none; pointer-events: none; padding: 4px max(4px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 4px) max(4px, env(safe-area-inset-left, 0px)); grid-template: repeat(3, minmax(0, 1fr)) / minmax(0, 1fr) min(46%, 420px) minmax(0, 1fr); }
+  .pads button { pointer-events: auto; }
+  .plate { display: none; }
+  .pads [data-lane="1"] { grid-area: 1 / 1; }
+  .pads [data-lane="3"] { grid-area: 1 / 3; }
+  .pads [data-lane="2"] { grid-area: 2 / 1; }
+  .pads [data-lane="0"] { grid-area: 3 / 1; }
+  .pads [data-lane="4"] { grid-area: 3 / 3; }
+  .pads .second { display: grid; grid-area: 2 / 3; }
+}
+
+/* practice: one block per bar, taller where there are more steps */
+.strip { height: 54px; flex: none; margin: 0 -14px; padding: 6px 14px 0; display: flex; align-items: flex-end; background: rgb(11 12 13 / 0.8); }
+.strip button { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.strip b { flex: 1; margin-right: 2px; background: #6b7378; }
+.strip .on b { background: var(--yellow); }
