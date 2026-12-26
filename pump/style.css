@@ -1,0 +1,146 @@
+/* Pocket Pump. Same fonts and night colors as FULL MODE on the main site. */
+:root {
+  color-scheme: dark;
+  --night: #121016;
+  --night-glow: #3b2a66;
+  --glow: #c9b6ff;
+  --fg: #f4f1fa;
+  --muted: #aaa3b8;
+  --panel: #1f1a2b;
+  --red: #ff5263;
+  --blue: #45a2ff;
+  --yellow: #ffd045;
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  margin: 0; overflow: hidden; background: var(--night); color: var(--fg);
+  font: 16px/1.5 var(--sans);
+  overscroll-behavior: none; -webkit-text-size-adjust: 100%;
+}
+h1, h2, p, dl, dd { margin: 0; }
+button {
+  font: inherit; color: inherit; border: 0; cursor: pointer; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+:focus-visible { outline: 2px solid var(--glow); outline-offset: 3px; }
+
+/* ---------- layout: field on top, panels under your thumbs ---------- */
+.game {
+  position: relative; height: 100%; max-width: 500px; margin: 0 auto;
+  display: grid; grid-template-rows: minmax(0, 1fr) min(42%, 400px);
+  background: radial-gradient(120% 70% at 50% 45%, var(--night-glow), var(--night) 75%);
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.field { position: relative; min-height: 0; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+.hud {
+  position: absolute; z-index: 2; inset: 0 0 auto;
+  padding: calc(env(safe-area-inset-top, 0px) + 6px) 8px 0 16px;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.score { font: 500 22px/1 var(--mono); font-variant-numeric: tabular-nums; }
+.icon { width: 44px; height: 44px; background: none; display: grid; place-items: center; }
+.icon svg { width: 20px; fill: var(--fg); }
+.progress { position: absolute; left: 0; right: 0; top: 100%; height: 2px; background: rgb(255 255 255 / 0.12); }
+.progress i { display: block; height: 100%; background: var(--glow); transform-origin: left; transform: scaleX(0); }
+
+.judge, .combo {
+  position: absolute; left: 0; right: 0; text-align: center; pointer-events: none;
+  font-family: var(--mono); font-weight: 500; line-height: 1; text-shadow: 0 2px 10px var(--night);
+}
+.judge { top: 46%; font-size: 30px; }
+.combo { top: calc(46% + 38px); font-size: 20px; }
+.judge.perfect { color: var(--glow); }
+.judge.great { color: #7ce0b0; }
+.judge.miss { color: var(--muted); }
+.judge.pop { animation: pop 0.5s var(--ease) both; }
+@keyframes pop { 0% { transform: scale(1.35); } 40% { transform: none; opacity: 1; } 100% { opacity: 0; } }
+
+/* ---------- the five panels ---------- */
+.pads {
+  touch-action: none;
+  display: grid; gap: 8px;
+  grid-template: repeat(6, minmax(0, 1fr)) / repeat(6, minmax(0, 1fr));
+  padding: 10px max(10px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 12px) max(10px, env(safe-area-inset-left, 0px));
+}
+.pads button {
+  touch-action: none; padding: 12px 16px; border-radius: 14px; color: var(--c);
+  background: var(--panel); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c) 45%, transparent);
+  display: grid; place-items: center;
+}
+.pads svg { width: 76px; max-width: 100%; height: min(76px, 100%); pointer-events: none; }
+.pads button.hit { background: var(--c); color: var(--night); }
+.pads [data-lane="1"] { --c: var(--red); grid-area: 1 / 1 / 4 / 4; place-items: start; }
+.pads [data-lane="3"] { --c: var(--red); grid-area: 1 / 4 / 4 / 7; place-items: start end; }
+.pads [data-lane="0"] { --c: var(--blue); grid-area: 4 / 1 / 7 / 4; place-items: end start; }
+.pads [data-lane="4"] { --c: var(--blue); grid-area: 4 / 4 / 7 / 7; place-items: end; }
+.pads [data-lane="2"] {
+  --c: var(--yellow); grid-area: 2 / 2 / 6 / 6; z-index: 1; place-self: center;
+  width: min(42%, 150px); min-width: 104px; aspect-ratio: 1; border-radius: 24px;
+  outline: 8px solid var(--night); /* keeps the center clear of its neighbours */
+}
+.pads .second { display: none; }
+
+/* ---------- menus ---------- */
+.screen {
+  position: absolute; inset: 0; z-index: 3; overflow-y: auto;
+  padding: calc(env(safe-area-inset-top, 0px) + 24px) 28px calc(env(safe-area-inset-bottom, 0px) + 24px);
+  display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 16px;
+  text-align: center; background: rgb(18 16 22 / 0.94);
+}
+/* clear at the top and bottom, so the demo behind the title shows */
+#screen-title { background: linear-gradient(transparent 14%, rgb(18 16 22 / 0.96) 24%, rgb(18 16 22 / 0.96) 79%, transparent 90%); }
+@media (max-height: 620px) { #screen-title { background: rgb(18 16 22 / 0.92); } }
+h1 { font-size: clamp(42px, 13vw, 60px); line-height: 1; font-weight: 600; letter-spacing: -0.03em; }
+h2 { font-size: 32px; line-height: 1.05; font-weight: 600; letter-spacing: -0.02em; }
+.song { font-size: 18px; font-weight: 500; }
+.song span { display: block; font-size: 15px; font-weight: 400; color: var(--muted); }
+.note { color: var(--muted); font-size: 15px; }
+.note:empty { display: none; }
+a.note { padding: 10px; }
+.big, .small, .tapper { width: 100%; max-width: 320px; border-radius: 12px; font-weight: 600; }
+.big { min-height: 60px; font-size: 19px; background: var(--glow); color: var(--night); }
+.big:disabled { background: var(--panel); color: var(--muted); cursor: default; }
+.small { min-height: 46px; background: #2c2540; }
+.setting { width: 100%; max-width: 320px; display: flex; align-items: center; justify-content: space-between; }
+.setting .small { width: auto; padding: 0 16px; }
+.setting output { font-family: var(--mono); color: var(--muted); }
+.stepper { display: flex; align-items: center; }
+.stepper button { width: 46px; height: 46px; border-radius: 12px; background: #2c2540; font-size: 22px; }
+.stepper output { width: 44px; color: var(--fg); font-size: 18px; }
+.tapper { touch-action: none; height: 190px; background: var(--panel); box-shadow: inset 0 0 0 2px var(--glow); font-size: 19px; }
+.tapper:active { background: #3b2a66; }
+
+.grade { font: 500 88px/1 var(--mono); color: var(--glow); }
+.final { font: 500 28px/1 var(--mono); }
+dl { width: 100%; max-width: 320px; }
+dl div { display: flex; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid rgb(255 255 255 / 0.12); }
+dd { font-family: var(--mono); }
+
+.keys { display: none; }
+@media (hover: hover) and (pointer: fine) { .keys { display: block; } }
+
+/* ---------- phone sideways: panels on both sides of the field ---------- */
+@media (orientation: landscape) and (max-height: 520px) {
+  .game { max-width: none; display: block; }
+  .field { position: absolute; inset: 0; margin: 0 auto; width: min(38%, 340px); }
+  .hud { inset: 0 auto auto 50%; transform: translateX(-50%); width: min(38%, 340px); }
+  .pads { position: absolute; inset: 0; grid-template: repeat(3, minmax(0, 1fr)) / minmax(0, 30fr) minmax(0, 40fr) minmax(0, 30fr); }
+  .pads [data-lane="1"] { grid-area: 1 / 1; }
+  .pads [data-lane="3"] { grid-area: 1 / 3; }
+  .pads [data-lane="0"] { grid-area: 3 / 1; }
+  .pads [data-lane="4"] { grid-area: 3 / 3; }
+  .pads [data-lane="2"] { grid-area: 2 / 1; place-self: stretch; width: auto; aspect-ratio: auto; border-radius: 14px; outline: 0; place-items: center; }
+  .pads .second { display: grid; grid-area: 2 / 3; }
+  .screen { gap: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .judge.pop { animation: fade 0.5s step-end both; }
+  @keyframes fade { to { opacity: 0; } }
+}
